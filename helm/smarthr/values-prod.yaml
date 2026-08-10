@@ -1,0 +1,28 @@
+replicaCount: 3
+
+global:
+  env: prod
+  domain: prod.smarthr.example.com
+
+services:
+  auth:
+    replicas: 3
+  employee:
+    replicas: 3
+  operations:
+    replicas: 3
+  recruitment:
+    replicas: 3
+  document:
+    replicas: 3
+  dashboard:
+    replicas: 3
+  frontend:
+    replicas: 3
+  ingress:
+    host: prod.smarthr.example.com
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70

@@ -1,0 +1,28 @@
+replicaCount: 2
+
+global:
+  env: stage
+  domain: stage.smarthr.example.com
+
+services:
+  auth:
+    replicas: 2
+  employee:
+    replicas: 2
+  operations:
+    replicas: 2
+  recruitment:
+    replicas: 2
+  document:
+    replicas: 2
+  dashboard:
+    replicas: 2
+  frontend:
+    replicas: 2
+  ingress:
+    host: stage.smarthr.example.com
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 4
+  targetCPUUtilizationPercentage: 70

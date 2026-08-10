@@ -1,0 +1,92 @@
+# ============================================================
+# Document Service — PVC, Deployment & Service
+# ============================================================
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: uploads-pvc
+  namespace: smarthr
+  labels:
+    app.kubernetes.io/name: document-service
+    app.kubernetes.io/component: storage
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 50Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: smarthr-document
+  namespace: smarthr
+  labels:
+    app.kubernetes.io/name: document-service
+    app.kubernetes.io/component: backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: smarthr-document
+  template:
+    metadata:
+      labels:
+        app: smarthr-document
+        app.kubernetes.io/name: document-service
+        app.kubernetes.io/component: backend
+    spec:
+      containers:
+        - name: document-service
+          image: anesbhd/smarthr-document:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 5000
+          envFrom:
+            - configMapRef:
+                name: smarthr-config
+            - secretRef:
+                name: smarthr-secrets
+          volumeMounts:
+            - name: uploads-storage
+              mountPath: /app/uploads
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 5000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+      volumes:
+        - name: uploads-storage
+          persistentVolumeClaim:
+            claimName: uploads-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: document-service
+  namespace: smarthr
+  labels:
+    app.kubernetes.io/name: document-service
+    app.kubernetes.io/component: backend
+spec:
+  selector:
+    app: smarthr-document
+  ports:
+    - name: http
+      port: 5000
+      targetPort: 5000
+  type: ClusterIP

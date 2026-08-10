@@ -1,0 +1,70 @@
+# ============================================================
+# Recruitment Service — Deployment & Service
+# ============================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: smarthr-recruitment
+  namespace: smarthr
+  labels:
+    app.kubernetes.io/name: recruitment-service
+    app.kubernetes.io/component: backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: smarthr-recruitment
+  template:
+    metadata:
+      labels:
+        app: smarthr-recruitment
+        app.kubernetes.io/name: recruitment-service
+        app.kubernetes.io/component: backend
+    spec:
+      containers:
+        - name: recruitment-service
+          image: anesbhd/smarthr-recruitment:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 5000
+          envFrom:
+            - configMapRef:
+                name: smarthr-config
+            - secretRef:
+                name: smarthr-secrets
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 5000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: recruitment-service
+  namespace: smarthr
+  labels:
+    app.kubernetes.io/name: recruitment-service
+    app.kubernetes.io/component: backend
+spec:
+  selector:
+    app: smarthr-recruitment
+  ports:
+    - name: http
+      port: 5000
+      targetPort: 5000
+  type: ClusterIP

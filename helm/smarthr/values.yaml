@@ -1,0 +1,198 @@
+global:
+  namespace: smarthr
+  imageRegistry: anesbhd
+  imageTag: latest
+  domain: smarthr.local
+  env: dev
+
+replicaCount: 1
+
+images:
+  auth: smarthr-auth
+  employee: smarthr-employee
+  operations: smarthr-operations
+  recruitment: smarthr-recruitment
+  document: smarthr-document
+  dashboard: smarthr-dashboard
+  frontend: smarthr-frontend
+  bootstrap: smarthr-bootstrap
+  postgres: postgres
+  redis: redis
+
+serviceAccount:
+  create: true
+  name: ""
+
+config:
+  flaskEnv: production
+  postgresDb: smarthr_db
+  postgresUser: smarthr
+  redisUrl: redis://smarthr-redis:6379/0
+  uploadDirectory: /app/uploads
+  maxContentLength: "16777216"
+  jwtAccessExpires: 3600
+  jwtRefreshExpires: 604800
+  corsOrigins: https://smarthr.example.com
+  smtpServer: smtp.gmail.com
+  smtpPort: 587
+  smtpUsername: noreply@smarthr.com
+  mailDefaultSender: noreply@smarthr.com
+
+secrets:
+  existingSecret: smarthr-secrets
+  values: {}
+
+postgres:
+  enabled: true
+  storage: 8Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+redis:
+  enabled: true
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
+services:
+  auth:
+    enabled: true
+    port: 5000
+    targetPort: 5000
+    replicas: 1
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 250m
+        memory: 256Mi
+  employee:
+    enabled: true
+    port: 5000
+    targetPort: 5000
+    replicas: 1
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 250m
+        memory: 256Mi
+  operations:
+    enabled: true
+    port: 5000
+    targetPort: 5000
+    replicas: 1
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 250m
+        memory: 256Mi
+  recruitment:
+    enabled: true
+    port: 5000
+    targetPort: 5000
+    replicas: 1
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 250m
+        memory: 256Mi
+  document:
+    enabled: true
+    port: 5000
+    targetPort: 5000
+    replicas: 1
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 250m
+        memory: 256Mi
+  dashboard:
+    enabled: true
+    port: 5000
+    targetPort: 5000
+    replicas: 1
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 250m
+        memory: 256Mi
+  frontend:
+    enabled: true
+    port: 80
+    targetPort: 80
+    replicas: 1
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 250m
+        memory: 256Mi
+ingress:
+  #tls: true
+  enabled: true
+  className: nginx
+  host: dev.smarthr.example.com
+  apiPaths:
+    - path: /api/auth
+      service: auth
+      port: 5000
+    - path: /api/employees
+      service: employee
+      port: 5000
+    - path: /api/departments
+      service: employee
+      port: 5000
+    - path: /api/leave
+      service: operations
+      port: 5000
+    - path: /api/attendance
+      service: operations
+      port: 5000
+    - path: /api/recruitment
+      service: recruitment
+      port: 5000
+    - path: /api/documents
+      service: document
+      port: 5000
+    - path: /api/announcements
+      service: document
+      port: 5000
+    - path: /api/dashboard
+      service: dashboard
+      port: 5000
+    - path: /health
+      service: dashboard
+      port: 5000
+    - path: /ready
+      service: dashboard
+      port: 5000
+    - path: /metrics
+      service: dashboard
+      port: 5000
+
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 3
+  targetCPUUtilizationPercentage: 70

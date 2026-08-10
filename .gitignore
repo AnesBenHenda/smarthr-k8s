@@ -1,0 +1,36 @@
+# TLS / Certificates 
+*.key
+*.pem
+*.p12
+*.pfx
+# Allow the dev self-signed cert (public, no sensitive data)
+!smarthr.crt
+
+# Helm — local secret overrides
+secrets.override.yaml
+secrets.*.yaml
+*-secrets-override.yaml
+
+# Kubernetes secrets with real values
+# (keep the placeholder file, exclude any local copies with real data)
+k8s/secrets/secrets.local.yaml
+
+# Helm chart dependencies & build artifacts
+helm/smarthr/charts/
+helm/smarthr/*.tgz
+.helmignore
+
+# kubeconfig / credentials
+kubeconfig
+*.kubeconfig
+.kube/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db

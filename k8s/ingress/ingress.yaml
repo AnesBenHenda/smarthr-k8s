@@ -1,0 +1,117 @@
+# ============================================================
+# SmartHR Ingress — API routing + static frontend
+# Requires an Ingress Controller (e.g., NGINX Ingress Controller)
+# ============================================================
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: smarthr-ingress
+  namespace: smarthr
+  labels:
+    app.kubernetes.io/name: smarthr
+    app.kubernetes.io/component: ingress
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "20m"
+spec:
+  ingressClassName: nginx
+  # Uncomment tls section if using cert-manager/HTTPS
+  # tls:
+  #   - hosts:
+  #       - smarthr.example.com
+  #     secretName: smarthr-tls
+  rules:
+    - host: smarthr.example.com
+      http:
+        paths:
+          # API routes — more specific paths must be listed before /
+          - path: /api/auth
+            pathType: Prefix
+            backend:
+              service:
+                name: auth-service
+                port:
+                  number: 5000
+          - path: /api/employees
+            pathType: Prefix
+            backend:
+              service:
+                name: employee-service
+                port:
+                  number: 5000
+          - path: /api/departments
+            pathType: Prefix
+            backend:
+              service:
+                name: employee-service
+                port:
+                  number: 5000
+          - path: /api/leave
+            pathType: Prefix
+            backend:
+              service:
+                name: operations-service
+                port:
+                  number: 5000
+          - path: /api/attendance
+            pathType: Prefix
+            backend:
+              service:
+                name: operations-service
+                port:
+                  number: 5000
+          - path: /api/recruitment
+            pathType: Prefix
+            backend:
+              service:
+                name: recruitment-service
+                port:
+                  number: 5000
+          - path: /api/documents
+            pathType: Prefix
+            backend:
+              service:
+                name: document-service
+                port:
+                  number: 5000
+          - path: /api/announcements
+            pathType: Prefix
+            backend:
+              service:
+                name: document-service
+                port:
+                  number: 5000
+          - path: /api/dashboard
+            pathType: Prefix
+            backend:
+              service:
+                name: dashboard-service
+                port:
+                  number: 5000
+          - path: /health
+            pathType: Prefix
+            backend:
+              service:
+                name: dashboard-service
+                port:
+                  number: 5000
+          - path: /ready
+            pathType: Prefix
+            backend:
+              service:
+                name: dashboard-service
+                port:
+                  number: 5000
+          - path: /metrics
+            pathType: Prefix
+            backend:
+              service:
+                name: dashboard-service
+                port:
+                  number: 5000
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: smarthr-frontend
+                port:
+                  number: 80

@@ -1,0 +1,27 @@
+# ============================================================
+# SmartHR — Shared ConfigMap
+# Non-sensitive environment variables shared across all
+# backend microservices.
+# ============================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: smarthr-config
+  namespace: smarthr
+  labels:
+    app.kubernetes.io/name: smarthr
+    app.kubernetes.io/component: config
+data:
+  FLASK_ENV: "production"
+  POSTGRES_DB: "smarthr_db"
+  POSTGRES_USER: "smarthr"
+  REDIS_URL: "redis://smarthr-redis:6379/0"
+  UPLOAD_DIRECTORY: "/app/uploads"
+  MAX_CONTENT_LENGTH: "16777216"
+  JWT_ACCESS_TOKEN_EXPIRES: "3600"
+  JWT_REFRESH_TOKEN_EXPIRES: "604800"
+  CORS_ORIGINS: "https://smarthr.example.com"
+  SMTP_SERVER: "smtp.gmail.com"
+  SMTP_PORT: "587"
+  SMTP_USERNAME: "noreply@smarthr.com"
+  MAIL_DEFAULT_SENDER: "noreply@smarthr.com"

@@ -1,0 +1,70 @@
+# ============================================================
+# Auth Service — Deployment & Service
+# ============================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: smarthr-auth
+  namespace: smarthr
+  labels:
+    app.kubernetes.io/name: auth-service
+    app.kubernetes.io/component: backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: smarthr-auth
+  template:
+    metadata:
+      labels:
+        app: smarthr-auth
+        app.kubernetes.io/name: auth-service
+        app.kubernetes.io/component: backend
+    spec:
+      containers:
+        - name: auth-service
+          image: anesbhd/smarthr-auth:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 5000
+          envFrom:
+            - configMapRef:
+                name: smarthr-config
+            - secretRef:
+                name: smarthr-secrets
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 5000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-service
+  namespace: smarthr
+  labels:
+    app.kubernetes.io/name: auth-service
+    app.kubernetes.io/component: backend
+spec:
+  selector:
+    app: smarthr-auth
+  ports:
+    - name: http
+      port: 5000
+      targetPort: 5000
+  type: ClusterIP

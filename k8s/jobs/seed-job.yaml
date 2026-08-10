@@ -1,0 +1,34 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: smarthr-db-seed
+  namespace: smarthr
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded
+spec:
+  ttlSecondsAfterFinished: 300
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: seed
+          image: anesbhd/smarthr-bootstrap:latest
+          imagePullPolicy: IfNotPresent
+          command: ["python", "/app/seed.py"]
+          env:
+            - name: SERVICE_DIR
+              value: "auth-service"
+          envFrom:
+            - configMapRef:
+                name: smarthr-config
+            - secretRef:
+                name: smarthr-secrets
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "250m"
+              memory: "256Mi"

@@ -1,0 +1,25 @@
+replicaCount: 1
+
+global:
+  env: dev
+  domain: dev.smarthr.example.com
+
+services:
+  auth:
+    replicas: 1
+  employee:
+    replicas: 1
+  operations:
+    replicas: 1
+  recruitment:
+    replicas: 1
+  document:
+    replicas: 1
+  dashboard:
+    replicas: 1
+  frontend:
+    replicas: 1
+  ingress:
+    host: dev.smarthr.example.com
+autoscaling:
+  enabled: false

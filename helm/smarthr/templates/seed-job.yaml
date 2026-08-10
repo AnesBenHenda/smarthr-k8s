@@ -1,0 +1,47 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: smarthr-db-seed
+  labels:
+    app.kubernetes.io/name: smarthr
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: 4
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: smarthr
+    spec:
+      restartPolicy: OnFailure
+      initContainers:
+        - name: wait-for-postgres
+          image: postgres:16-alpine
+          command:
+            - sh
+            - -c
+            - |
+              echo "Waiting for Postgres at smarthr-postgres:5432..."
+              until pg_isready -h smarthr-postgres -p 5432; do
+                echo "pg_isready: not ready yet"
+                sleep 2
+              done
+              echo "Postgres is ready"
+      containers:
+        - name: seed
+          image: "{{ .Values.global.imageRegistry }}/{{ .Values.images.bootstrap }}:{{ .Values.global.imageTag }}"
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: smarthr-config
+            - secretRef:
+                name: {{ .Values.secrets.existingSecret }}
+          command:
+            - sh
+            - -c
+            - |
+              echo "Starting DB seed"
+              python3 /app/seed.py
+              echo "Seed finished"

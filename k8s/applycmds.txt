@@ -1,0 +1,14 @@
+  kubectl apply -f k8s/namespace/namespace.yaml
+  kubectl apply -f k8s/configmap/configmap.yaml
+  kubectl apply -f k8s/secrets/secrets.yaml
+  kubectl apply -f k8s/postgres/postgres.yaml
+  kubectl apply -f k8s/jobs/seed-job.yaml
+  kubectl apply -f k8s/redis/redis.yaml
+  kubectl apply -f k8s/auth-service/auth-service.yaml
+  kubectl apply -f k8s/employee-service/employee-service.yaml
+  kubectl apply -f k8s/operations-service/operations-service.yaml
+  kubectl apply -f k8s/recruitment-service/recruitment-service.yaml
+  kubectl apply -f k8s/document-service/document-service.yaml
+  kubectl apply -f k8s/dashboard-service/dashboard-service.yaml
+  kubectl apply -f k8s/frontend/frontend.yaml
+  kubectl apply -f k8s/ingress/ingress.yaml

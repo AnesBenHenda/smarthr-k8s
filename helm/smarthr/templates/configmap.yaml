@@ -1,0 +1,23 @@
+{{- $configName := printf "%s-config" .Release.Name -}}
+{{- $existingConfigMap := lookup "v1" "ConfigMap" .Release.Namespace $configName -}}
+{{- if not $existingConfigMap }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $configName }}
+  namespace: {{ .Values.global.namespace }}
+data:
+  FLASK_ENV: {{ .Values.config.flaskEnv | quote }}
+  POSTGRES_DB: {{ .Values.config.postgresDb | quote }}
+  POSTGRES_USER: {{ .Values.config.postgresUser | quote }}
+  REDIS_URL: {{ .Values.config.redisUrl | quote }}
+  UPLOAD_DIRECTORY: {{ .Values.config.uploadDirectory | quote }}
+  MAX_CONTENT_LENGTH: {{ .Values.config.maxContentLength | toString | quote }}
+  JWT_ACCESS_TOKEN_EXPIRES: {{ .Values.config.jwtAccessExpires | quote }}
+  JWT_REFRESH_TOKEN_EXPIRES: {{ .Values.config.jwtRefreshExpires | quote }}
+  CORS_ORIGINS: {{ .Values.config.corsOrigins | quote }}
+  SMTP_SERVER: {{ .Values.config.smtpServer | quote }}
+  SMTP_PORT: {{ .Values.config.smtpPort | quote }}
+  SMTP_USERNAME: {{ .Values.config.smtpUsername | quote }}
+  MAIL_DEFAULT_SENDER: {{ .Values.config.mailDefaultSender | quote }}
+{{- end }}
