@@ -4,7 +4,7 @@
 *.p12
 *.pfx
 # Allow the dev self-signed cert (public, no sensitive data)
-!smarthr.crt
+*.crt
 
 # Helm — local secret overrides
 secrets.override.yaml
@@ -21,7 +21,7 @@ helm/smarthr/*.tgz
 .helmignore
 
 # Security doc with internal implementation details (keep only SECURITY.md)
-"helm/SECURITY copy.md"
+helm/smarthr/SECURITY copy.md
 
 # kubeconfig / credentials
 kubeconfig
