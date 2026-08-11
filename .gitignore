@@ -22,6 +22,7 @@ helm/smarthr/*.tgz
 
 # Security doc with internal implementation details (keep only SECURITY.md)
 helm/smarthr/SECURITY copy.md
+helm/SECURITY copy.md
 
 # kubeconfig / credentials
 kubeconfig

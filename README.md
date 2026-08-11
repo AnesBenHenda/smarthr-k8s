@@ -8,13 +8,13 @@ Kubernetes manifests and Helm chart for deploying the SmartHR microservices plat
 
 ```
 smarthr-k8s/
-├── k8s/                    # Raw Kubernetes manifests
+├── k8s/                        # Raw Kubernetes manifests
 │   ├── namespace/
 │   ├── configmap/
-│   ├── secrets/
+│   ├── secrets/                # Placeholder values only — replace before applying
 │   ├── postgres/
 │   ├── redis/
-│   ├── jobs/               # DB seed job
+│   ├── jobs/                   # DB seed job
 │   ├── auth-service/
 │   ├── employee-service/
 │   ├── operations-service/
@@ -23,18 +23,19 @@ smarthr-k8s/
 │   ├── dashboard-service/
 │   ├── frontend/
 │   ├── ingress/
-│   ├── kind-config.yaml    # Local kind cluster config
-│   └── applycmds.txt       # Ordered apply commands
+│   ├── kind-config.yaml        # Local kind cluster config
+│   └── applycmds.txt           # Ordered apply commands
 └── helm/
-    ├── smarthr/            # Helm chart
+    ├── smarthr/                # Helm chart
     │   ├── templates/
     │   ├── Chart.yaml
     │   ├── values.yaml         # Base values
     │   ├── values-dev.yaml
     │   ├── values-stage.yaml
     │   └── values-prod.yaml
-    ├── smarthr.crt         # TLS certificate (self-signed, dev only)
-    └── smarthr.key         # TLS private key — never commit real keys
+    ├── README.md
+    ├── SECURITY.md             # Security model documentation
+    └── smarthr.crt             # Self-signed TLS cert (dev only, no sensitive data)
 ```
 
 ---
@@ -92,19 +93,21 @@ kubectl apply -f k8s/ingress/ingress.yaml
 
 ## Helm Chart
 
-See the [Helm README](helm/README.md) for full usage.
+See the [Helm README](helm/README.md) for full usage and the [Security Model](helm/SECURITY.md) for security controls.
 
 **Dev (quick install):**
 
 ```bash
-helm upgrade --install smarthr helm/smarthr \
+helm install smarthr-dev helm/smarthr \
   -f helm/smarthr/values.yaml \
   -f helm/smarthr/values-dev.yaml \
-  --namespace smarthr --create-namespace \
+  --namespace dev --create-namespace \
   --set secrets.postgresPassword=<password> \
   --set secrets.secretKey=<secret_key> \
   --set secrets.jwtSecret=<jwt_secret>
 ```
+
+> Secrets are passed at install time and never stored in files. See [Secrets](#secrets) below.
 
 ---
 
@@ -112,21 +115,22 @@ helm upgrade --install smarthr helm/smarthr \
 
 **Never commit real secret values.**
 
-- For raw manifests: replace the placeholder base64 values in `k8s/secrets/secrets.yaml` locally and keep the file out of version control, or use an external secrets manager.
-- For Helm: pass secrets via `--set` flags or a local `secrets.override.yaml` (excluded by `.gitignore`).
+- `k8s/secrets/secrets.yaml` contains **placeholder** base64 values only. Replace them locally before applying and do not commit the modified file.
+- For Helm: pass secrets via `--set` flags at install time. A local `secrets.override.yaml` is excluded by `.gitignore` if you prefer a file-based approach locally.
+- For production: use an external secrets manager (AWS Secrets Manager + External Secrets Operator). The Helm chart supports `secrets.existingSecret` to reference a pre-existing secret.
 
 ---
 
 ## Services
 
-| Service | Port | Description |
-|---|---|---|
-| auth-service | 5000 | Authentication & JWT |
-| employee-service | 5000 | Employees & departments |
-| operations-service | 5000 | Leave & attendance |
-| recruitment-service | 5000 | Job postings & applications |
-| document-service | 5000 | Document uploads |
-| dashboard-service | 5000 | Analytics & health endpoints |
-| frontend | 80 | React SPA |
-| postgres | 5432 | PostgreSQL database |
-| redis | 6379 | Redis cache |
+| Service | Description |
+|---|---|
+| auth-service | Authentication & JWT |
+| employee-service | Employees & departments |
+| operations-service | Leave & attendance |
+| recruitment-service | Job postings & applications |
+| document-service | Document uploads |
+| dashboard-service | Analytics & health endpoints |
+| frontend | React SPA |
+| postgres | PostgreSQL database |
+| redis | Redis cache |

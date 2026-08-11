@@ -10,7 +10,7 @@ Plain Kubernetes YAML manifests for deploying SmartHR. Useful for direct `kubect
 k8s/
 ├── namespace/          # smarthr namespace
 ├── configmap/          # Non-sensitive shared config
-├── secrets/            # Base64-encoded secrets (replace before applying)
+├── secrets/            # Placeholder base64 values — replace before applying
 ├── postgres/           # PostgreSQL PVC, Deployment, Service
 ├── redis/              # Redis PVC, Deployment, Service
 ├── jobs/               # DB seed Job (ArgoCD PreSync hook)
@@ -22,7 +22,7 @@ k8s/
 ├── dashboard-service/
 ├── frontend/
 ├── ingress/            # NGINX Ingress with API routing
-├── kind-config.yaml    # kind cluster definition (2 workers)
+├── kind-config.yaml    # kind cluster definition (1 control-plane, 2 workers)
 └── applycmds.txt       # Ordered kubectl apply reference
 ```
 
@@ -35,14 +35,18 @@ Apply in the order listed in [`applycmds.txt`](applycmds.txt). The namespace mus
 ```bash
 kubectl apply -f namespace/namespace.yaml
 kubectl apply -f configmap/configmap.yaml
-# ... (see applycmds.txt)
+kubectl apply -f secrets/secrets.yaml
+kubectl apply -f postgres/postgres.yaml
+kubectl apply -f jobs/seed-job.yaml
+kubectl apply -f redis/redis.yaml
+# ... (see applycmds.txt for the full list)
 ```
 
 ---
 
 ## Secrets
 
-`secrets/secrets.yaml` contains **placeholder** base64 values. Before applying:
+`secrets/secrets.yaml` contains **placeholder** base64 values only. Before applying:
 
 1. Generate real values:
    ```bash
