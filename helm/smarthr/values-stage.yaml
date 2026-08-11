@@ -1,8 +1,12 @@
 replicaCount: 2
 
 global:
+  namespace: stage
   env: stage
   domain: stage.smarthr.example.com
+
+config:
+  corsOrigins: "http://stage.smarthr.example.com:8081,http://stage.smarthr.example.com,http://localhost:8081,http://localhost:3000"
 
 services:
   auth:
@@ -19,10 +23,23 @@ services:
     replicas: 2
   frontend:
     replicas: 2
-  ingress:
-    host: stage.smarthr.example.com
+ingress:
+  host: stage.smarthr.example.com
 autoscaling:
   enabled: true
   minReplicas: 2
   maxReplicas: 4
   targetCPUUtilizationPercentage: 70
+
+pdb:
+  enabled: true
+
+quota:
+  enabled: true
+  requests:
+    cpu: "3"
+    memory: 4Gi
+  limits:
+    cpu: "8"
+    memory: 8Gi
+  maxPods: "50"

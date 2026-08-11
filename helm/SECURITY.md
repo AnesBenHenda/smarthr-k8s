@@ -1,0 +1,100 @@
+# Security — SmartHR Helm Chart
+
+This document describes the security model applied to the SmartHR Helm chart.
+
+---
+
+## Principles
+
+1. **Least privilege** — every component gets only what it needs, nothing more
+2. **Default deny** — all network traffic is blocked by default and selectively opened
+3. **Immutable containers** — container filesystems are read-only at runtime
+4. **No secrets in version control** — secrets are injected at deploy time, never stored in files
+
+---
+
+## ServiceAccount
+
+A dedicated ServiceAccount is created per release with `automountServiceAccountToken: false`.
+
+Kubernetes mounts an API token into every pod by default. Since no SmartHR service needs to communicate with the Kubernetes API, the token mount is disabled entirely. This removes a common lateral movement vector where a compromised container could query or modify cluster state.
+
+No Roles or ClusterRoles are created — there are no API permissions to grant.
+
+---
+
+## Network Policy
+
+Network policies are enabled by default (`networkPolicy.enabled: true`).
+
+A **default-deny-all** policy blocks all ingress and egress across the namespace. Traffic is then opened only for the specific flows the application requires. Services cannot reach each other arbitrarily — each allowed path is explicitly defined.
+
+DNS egress to the cluster DNS resolver is permitted for all pods so service discovery works.
+
+### What is blocked by design
+
+- The frontend has no egress to backend services or the database
+- Database and cache pods have no egress — they only accept inbound connections
+- Backend services cannot call each other directly
+- No pod can reach external internet endpoints
+
+---
+
+## Container Security
+
+All application containers run with the following controls:
+
+- **Non-root user** — processes run as an unprivileged user (UID 1000)
+- **Read-only root filesystem** — the container image cannot be modified at runtime
+- **No privilege escalation** — processes cannot gain more privileges than they start with
+- **All Linux capabilities dropped** — no special OS-level permissions
+
+Writable paths required by the application (temp directories, upload directories) are provided via ephemeral in-memory volumes that are not persisted and do not affect the immutability of the container image.
+
+---
+
+## Secrets Management
+
+Secrets are never stored in values files or committed to version control. They are passed at install time:
+
+```bash
+helm install smarthr ./smarthr \
+  --set secrets.postgresPassword=<password> \
+  --set secrets.secretKey=<key> \
+  --set secrets.jwtSecret=<secret>
+```
+
+All secret values are explicitly coerced to strings at template render time to prevent type inference issues.
+
+For production deployments, the recommended approach is to use the **External Secrets Operator** integrated with a secrets manager (e.g. AWS Secrets Manager). The chart supports pointing to a pre-existing secret via `secrets.existingSecret` so the chart does not need to manage secret creation at all.
+
+---
+
+## Availability Controls
+
+### PodDisruptionBudget
+
+Enabled in staging and production (`pdb.enabled: true`). Each service has a PDB ensuring at least one replica remains available during node drains or rolling updates.
+
+Disabled in development where single-replica deployments make a PDB meaningless.
+
+### ResourceQuota and LimitRange
+
+Enabled in all environments (`quota.enabled: true`).
+
+A **LimitRange** sets default CPU and memory requests/limits on every container, preventing unbounded resource consumption from misconfigured workloads.
+
+A **ResourceQuota** caps the total resources the namespace can consume, preventing a single bad deployment from starving other workloads in the cluster.
+
+---
+
+## What is not implemented
+
+| Control | Reason |
+|---|---|
+| Per-service ServiceAccounts | All services have identical (zero) API permissions — a shared SA is sufficient |
+| RBAC Roles | No service communicates with the Kubernetes API |
+| mTLS between services | In-cluster traffic within the namespace is isolated by NetworkPolicy |
+| Image signing | Requires cluster-level admission tooling outside the scope of this chart |
+| External Secrets Operator | Recommended for production but requires ESO to be installed in the cluster |
+| cert-manager | Recommended for production TLS — a self-signed certificate is included for local development only |

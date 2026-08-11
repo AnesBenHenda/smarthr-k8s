@@ -1,5 +1,4 @@
 global:
-  namespace: smarthr
   imageRegistry: anesbhd
   imageTag: latest
   domain: smarthr.local
@@ -41,6 +40,9 @@ config:
 secrets:
   existingSecret: smarthr-secrets
   values: {}
+
+document:
+  storage: 10Gi
 
 postgres:
   enabled: true
@@ -196,3 +198,26 @@ autoscaling:
   minReplicas: 1
   maxReplicas: 3
   targetCPUUtilizationPercentage: 70
+
+networkPolicy:
+  enabled: true
+
+pdb:
+  enabled: false
+
+quota:
+  enabled: true
+  requests:
+    cpu: "2"
+    memory: 2Gi
+  limits:
+    cpu: "4"
+    memory: 4Gi
+  maxPods: "30"
+  limitRange:
+    default:
+      cpu: 250m
+      memory: 256Mi
+    defaultRequest:
+      cpu: 100m
+      memory: 128Mi

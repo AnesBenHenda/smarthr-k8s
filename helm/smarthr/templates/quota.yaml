@@ -1,0 +1,30 @@
+{{- if .Values.quota.enabled }}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: {{ .Release.Name }}-quota
+  namespace: {{ .Values.global.namespace }}
+spec:
+  hard:
+    requests.cpu: {{ .Values.quota.requests.cpu | quote }}
+    requests.memory: {{ .Values.quota.requests.memory | quote }}
+    limits.cpu: {{ .Values.quota.limits.cpu | quote }}
+    limits.memory: {{ .Values.quota.limits.memory | quote }}
+    pods: {{ .Values.quota.maxPods | quote }}
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: {{ .Release.Name }}-limitrange
+  namespace: {{ .Values.global.namespace }}
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: {{ .Values.quota.limitRange.default.cpu | quote }}
+        memory: {{ .Values.quota.limitRange.default.memory | quote }}
+      defaultRequest:
+        cpu: {{ .Values.quota.limitRange.defaultRequest.cpu | quote }}
+        memory: {{ .Values.quota.limitRange.defaultRequest.memory | quote }}
+{{- end }}

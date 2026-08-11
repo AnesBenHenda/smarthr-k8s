@@ -10,11 +10,15 @@ spec:
   selector:
     matchLabels:
       app: {{ .Release.Name }}-postgres
+  strategy:
+    type: Recreate
   template:
     metadata:
       labels:
         app: {{ .Release.Name }}-postgres
     spec:
+      automountServiceAccountToken: false
+      serviceAccountName: {{ .Release.Name }}-sa
       containers:
         - name: postgres
           image: {{ .Values.images.postgres }}:16-alpine
@@ -52,16 +56,28 @@ spec:
   selector:
     matchLabels:
       app: {{ .Release.Name }}-redis
+  strategy:
+    type: Recreate
   template:
     metadata:
       labels:
         app: {{ .Release.Name }}-redis
     spec:
+      automountServiceAccountToken: false
+      serviceAccountName: {{ .Release.Name }}-sa
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        fsGroup: 999
       containers:
         - name: redis
           image: {{ .Values.images.redis }}:7-alpine
           ports:
             - containerPort: 6379
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           resources:
             {{- toYaml .Values.redis.resources | nindent 12 }}
 {{- end }}
@@ -82,7 +98,14 @@ spec:
     metadata:
       labels:
         app: {{ $.Release.Name }}-{{ $name }}
+        app.kubernetes.io/component: {{ if eq $name "frontend" }}frontend{{ else }}backend{{ end }}
     spec:
+      automountServiceAccountToken: false
+      serviceAccountName: {{ $.Release.Name }}-sa
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
       containers:
         - name: {{ $name }}
           image: {{ $.Values.global.imageRegistry }}/{{ index $.Values.images $name }}:{{ $.Values.global.imageTag }}
@@ -94,7 +117,39 @@ spec:
                 name: {{ $.Release.Name }}-config
             - secretRef:
                 name: {{ if $.Values.secrets.existingSecret }}{{ $.Values.secrets.existingSecret }}{{ else }}{{ $.Release.Name }}-secrets{{ end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: uploads
+              mountPath: /app/uploads
+            {{- if eq $name "frontend" }}
+            - name: nginx-cache
+              mountPath: /var/cache/nginx
+            - name: nginx-run
+              mountPath: /var/run
+            {{- end }}
           resources:
             {{- toYaml $svc.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: uploads
+          {{- if eq $name "document" }}
+          persistentVolumeClaim:
+            claimName: uploads-pvc
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- if eq $name "frontend" }}
+        - name: nginx-cache
+          emptyDir: {}
+        - name: nginx-run
+          emptyDir: {}
+        {{- end }}
 {{- end }}
 {{- end }}

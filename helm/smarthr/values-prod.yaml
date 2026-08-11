@@ -1,8 +1,12 @@
 replicaCount: 3
 
 global:
+  namespace: prod
   env: prod
   domain: prod.smarthr.example.com
+
+config:
+  corsOrigins: "http://prod.smarthr.example.com:8081,http://prod.smarthr.example.com,http://localhost:8081,http://localhost:3000"
 
 services:
   auth:
@@ -19,10 +23,23 @@ services:
     replicas: 3
   frontend:
     replicas: 3
-  ingress:
-    host: prod.smarthr.example.com
+ingress:
+  host: prod.smarthr.example.com
 autoscaling:
   enabled: true
   minReplicas: 3
   maxReplicas: 6
   targetCPUUtilizationPercentage: 70
+
+pdb:
+  enabled: true
+
+quota:
+  enabled: true
+  requests:
+    cpu: "8"
+    memory: 8Gi
+  limits:
+    cpu: "16"
+    memory: 16Gi
+  maxPods: "100"

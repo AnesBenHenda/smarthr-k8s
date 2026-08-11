@@ -1,0 +1,204 @@
+{{- if .Values.networkPolicy.enabled }}
+# Default deny all ingress and egress in the namespace
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-default-deny
+  namespace: {{ .Values.global.namespace }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+
+# Allow all pods to reach kube-dns for service discovery
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-allow-dns
+  namespace: {{ .Values.global.namespace }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+
+# Allow ingress-nginx to reach each backend service on :5000
+{{- range $name, $svc := .Values.services }}
+{{- if and $svc.enabled (ne $name "frontend") }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $.Release.Name }}-allow-ingress-to-{{ $name }}
+  namespace: {{ $.Values.global.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app: {{ $.Release.Name }}-{{ $name }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ingress-nginx
+      ports:
+        - port: {{ $svc.targetPort }}
+          protocol: TCP
+{{- end }}
+{{- end }}
+
+# Allow ingress-nginx to reach the frontend on :80
+{{- if .Values.services.frontend.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-allow-ingress-to-frontend
+  namespace: {{ .Values.global.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app: {{ .Release.Name }}-frontend
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ingress-nginx
+      ports:
+        - port: 80
+          protocol: TCP
+{{- end }}
+
+# Allow backend services to reach postgres
+{{- if .Values.postgres.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-allow-backends-to-postgres
+  namespace: {{ .Values.global.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app: {{ .Release.Name }}-postgres
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        {{- range $name, $svc := .Values.services }}
+        {{- if and $svc.enabled (ne $name "frontend") }}
+        - podSelector:
+            matchLabels:
+              app: {{ $.Release.Name }}-{{ $name }}
+        {{- end }}
+        {{- end }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: smarthr  # seed job
+      ports:
+        - port: 5432
+          protocol: TCP
+{{- end }}
+
+# Allow seed job egress to postgres
+{{- if .Values.postgres.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-allow-seed-egress
+  namespace: {{ .Values.global.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: smarthr
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: {{ .Release.Name }}-postgres
+      ports:
+        - port: 5432
+          protocol: TCP
+{{- end }}
+
+# Allow backend services to reach redis
+{{- if .Values.redis.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-allow-backends-to-redis
+  namespace: {{ .Values.global.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app: {{ .Release.Name }}-redis
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        {{- range $name, $svc := .Values.services }}
+        {{- if and $svc.enabled (ne $name "frontend") }}
+        - podSelector:
+            matchLabels:
+              app: {{ $.Release.Name }}-{{ $name }}
+        {{- end }}
+        {{- end }}
+      ports:
+        - port: 6379
+          protocol: TCP
+{{- end }}
+
+# Allow backend services egress to postgres and redis
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-allow-backends-egress
+  namespace: {{ .Values.global.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: backend
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: {{ .Release.Name }}-postgres
+      ports:
+        - port: 5432
+          protocol: TCP
+    - to:
+        - podSelector:
+            matchLabels:
+              app: {{ .Release.Name }}-redis
+      ports:
+        - port: 6379
+          protocol: TCP
+{{- end }}

@@ -1,10 +1,7 @@
-{{- $configName := printf "%s-config" .Release.Name -}}
-{{- $existingConfigMap := lookup "v1" "ConfigMap" .Release.Namespace $configName -}}
-{{- if not $existingConfigMap }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ $configName }}
+  name: {{ .Release.Name }}-config
   namespace: {{ .Values.global.namespace }}
 data:
   FLASK_ENV: {{ .Values.config.flaskEnv | quote }}
@@ -20,4 +17,3 @@ data:
   SMTP_PORT: {{ .Values.config.smtpPort | quote }}
   SMTP_USERNAME: {{ .Values.config.smtpUsername | quote }}
   MAIL_DEFAULT_SENDER: {{ .Values.config.mailDefaultSender | quote }}
-{{- end }}

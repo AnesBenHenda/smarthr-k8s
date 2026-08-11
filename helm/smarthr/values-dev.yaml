@@ -1,8 +1,12 @@
 replicaCount: 1
 
 global:
+  namespace: dev
   env: dev
   domain: dev.smarthr.example.com
+
+config:
+  corsOrigins: "http://dev.smarthr.example.com:8081,http://dev.smarthr.example.com,http://localhost:8081,http://localhost:3000"
 
 services:
   auth:
@@ -19,7 +23,7 @@ services:
     replicas: 1
   frontend:
     replicas: 1
-  ingress:
-    host: dev.smarthr.example.com
+ingress:
+  host: dev.smarthr.example.com
 autoscaling:
   enabled: false

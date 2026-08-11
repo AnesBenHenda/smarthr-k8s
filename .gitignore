@@ -20,6 +20,9 @@ helm/smarthr/charts/
 helm/smarthr/*.tgz
 .helmignore
 
+# Security doc with internal implementation details (keep only SECURITY.md)
+"helm/SECURITY copy.md"
+
 # kubeconfig / credentials
 kubeconfig
 *.kubeconfig

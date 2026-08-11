@@ -16,6 +16,12 @@ spec:
         app.kubernetes.io/name: smarthr
     spec:
       restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      serviceAccountName: {{ .Release.Name }}-sa
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
       initContainers:
         - name: wait-for-postgres
           image: postgres:16-alpine
@@ -23,19 +29,27 @@ spec:
             - sh
             - -c
             - |
-              echo "Waiting for Postgres at smarthr-postgres:5432..."
-              until pg_isready -h smarthr-postgres -p 5432; do
+              echo "Waiting for Postgres at {{ .Release.Name }}-postgres:5432..."
+              until pg_isready -h {{ .Release.Name }}-postgres -p 5432 -U {{ .Values.config.postgresUser }}; do
                 echo "pg_isready: not ready yet"
                 sleep 2
               done
               echo "Postgres is ready"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
       containers:
         - name: seed
           image: "{{ .Values.global.imageRegistry }}/{{ .Values.images.bootstrap }}:{{ .Values.global.imageTag }}"
           imagePullPolicy: IfNotPresent
           envFrom:
             - configMapRef:
-                name: smarthr-config
+                name: {{ .Release.Name }}-config
             - secretRef:
                 name: {{ .Values.secrets.existingSecret }}
           command:
@@ -45,3 +59,14 @@ spec:
               echo "Starting DB seed"
               python3 /app/seed.py
               echo "Seed finished"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
