@@ -65,6 +65,8 @@ redis:
       cpu: 250m
       memory: 256Mi
 
+
+
 services:
   auth:
     enabled: true
@@ -208,11 +210,11 @@ pdb:
 quota:
   enabled: true
   requests:
-    cpu: "2"
-    memory: 2Gi
+    cpu: "2.5"
+    memory: 3Gi
   limits:
-    cpu: "4"
-    memory: 4Gi
+    cpu: "7"
+    memory: 6Gi
   maxPods: "30"
   limitRange:
     default:
@@ -221,3 +223,9 @@ quota:
     defaultRequest:
       cpu: 100m
       memory: 128Mi
+    max:
+      cpu: "1"
+      memory: 1Gi
+    min:
+      cpu: 10m
+      memory: 16Mi

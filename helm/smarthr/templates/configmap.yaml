@@ -5,6 +5,8 @@ metadata:
   namespace: {{ .Values.global.namespace }}
 data:
   FLASK_ENV: {{ .Values.config.flaskEnv | quote }}
+  POSTGRES_HOST: {{ .Release.Name }}-postgres
+  POSTGRES_PORT: "5432"
   POSTGRES_DB: {{ .Values.config.postgresDb | quote }}
   POSTGRES_USER: {{ .Values.config.postgresUser | quote }}
   REDIS_URL: {{ .Values.config.redisUrl | quote }}

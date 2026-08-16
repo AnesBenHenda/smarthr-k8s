@@ -14,9 +14,28 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: smarthr
+      annotations:
+        vault.hashicorp.com/agent-pre-populate-only: "true"
+        vault.hashicorp.com/agent-inject: "true"
+        vault.hashicorp.com/role: "smarthr-{{ .Values.global.namespace }}"
+        vault.hashicorp.com/agent-inject-secret-config: "secret/data/smarthr/{{ .Values.global.namespace }}"
+        vault.hashicorp.com/agent-limits-cpu: "100m"
+        vault.hashicorp.com/agent-limits-mem: "64Mi"
+        vault.hashicorp.com/agent-requests-cpu: "25m"
+        vault.hashicorp.com/agent-requests-mem: "32Mi"
+        vault.hashicorp.com/agent-inject-template-config: |
+          {{`{{- with secret "secret/data/smarthr/`}}{{ $.Values.global.namespace }}{{`" -}}`}}
+          export DATABASE_URL="postgresql://{{ $.Values.config.postgresUser }}:{{`{{ .Data.data.POSTGRES_PASSWORD }}`}}@{{ $.Release.Name }}-postgres:5432/{{ $.Values.config.postgresDb }}"
+          export JWT_SECRET="{{`{{ .Data.data.JWT_SECRET_KEY }}`}}"
+          export SECRET_KEY="{{`{{ .Data.data.SECRET_KEY }}`}}"
+          export POSTGRES_PASSWORD="{{`{{ .Data.data.POSTGRES_PASSWORD }}`}}"
+          {{`{{- end -}}`}}
     spec:
       restartPolicy: OnFailure
-      automountServiceAccountToken: false
+      # Must be true — Vault's Kubernetes auth method authenticates using
+      # this pod's own service account token. Without it, vault-agent-init
+      # can never log in, regardless of the annotations above.
+      automountServiceAccountToken: true
       serviceAccountName: {{ .Release.Name }}-sa
       securityContext:
         runAsNonRoot: true
@@ -50,13 +69,12 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ .Release.Name }}-config
-            - secretRef:
-                name: {{ .Values.secrets.existingSecret }}
           command:
             - sh
             - -c
             - |
               echo "Starting DB seed"
+              . /vault/secrets/config
               python3 /app/seed.py
               echo "Seed finished"
           securityContext:

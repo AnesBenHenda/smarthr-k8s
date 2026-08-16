@@ -37,9 +37,9 @@ pdb:
 quota:
   enabled: true
   requests:
-    cpu: "3"
-    memory: 4Gi
+    cpu: "5"
+    memory: 5Gi
   limits:
-    cpu: "8"
-    memory: 8Gi
+    cpu: "14"
+    memory: 13Gi
   maxPods: "50"

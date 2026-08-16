@@ -16,12 +16,35 @@ spec:
     metadata:
       labels:
         app: {{ .Release.Name }}-postgres
+      annotations:
+        vault.hashicorp.com/agent-inject: "true"
+        vault.hashicorp.com/role: "smarthr-{{ $.Values.global.namespace }}"
+        vault.hashicorp.com/agent-inject-secret-config: "secret/data/smarthr/{{ $.Values.global.namespace }}"
+        # Renders /vault/secrets/config as shell-sourceable KEY=value lines
+        # instead of Vault Agent's default raw-JSON dump.
+        vault.hashicorp.com/agent-limits-cpu: "100m"
+        vault.hashicorp.com/agent-limits-mem: "64Mi"
+        vault.hashicorp.com/agent-requests-cpu: "25m"
+        vault.hashicorp.com/agent-requests-mem: "32Mi"
+        vault.hashicorp.com/agent-inject-template-config: |
+          {{`{{- with secret "secret/data/smarthr/`}}{{ $.Values.global.namespace }}{{`" -}}`}}
+          export DATABASE_URL="postgresql://{{ $.Values.config.postgresUser }}:{{`{{ .Data.data.POSTGRES_PASSWORD }}`}}@{{ $.Release.Name }}-postgres:5432/{{ $.Values.config.postgresDb }}"
+          export JWT_SECRET="{{`{{ .Data.data.JWT_SECRET_KEY }}`}}"
+          export SECRET_KEY="{{`{{ .Data.data.SECRET_KEY }}`}}"
+          export POSTGRES_PASSWORD="{{`{{ .Data.data.POSTGRES_PASSWORD }}`}}"
+          {{`{{- end -}}`}}
     spec:
-      automountServiceAccountToken: false
+      automountServiceAccountToken: true
       serviceAccountName: {{ .Release.Name }}-sa
       containers:
         - name: postgres
           image: {{ .Values.images.postgres }}:16-alpine
+          # Source the Vault-rendered env file, then hand off to the
+          # image's normal entrypoint so POSTGRES_PASSWORD is populated
+          # before Postgres's own init checks run.
+          command: ["/bin/sh", "-c"]
+          args:
+            - . /vault/secrets/config && exec docker-entrypoint.sh postgres
           ports:
             - containerPort: 5432
           env:
@@ -29,11 +52,9 @@ spec:
               value: {{ .Values.config.postgresDb | quote }}
             - name: POSTGRES_USER
               value: {{ .Values.config.postgresUser | quote }}
-            - name: POSTGRES_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.secrets.existingSecret | default (printf "%s-secrets" .Release.Name) }}
-                  key: POSTGRES_PASSWORD
+            # POSTGRES_PASSWORD is intentionally NOT set here — it comes from
+            # /vault/secrets/config via the command above. Do not add a
+            # hardcoded value or empty valueFrom here again.
           volumeMounts:
             - name: postgres-data
               mountPath: /var/lib/postgresql/data
@@ -99,8 +120,25 @@ spec:
       labels:
         app: {{ $.Release.Name }}-{{ $name }}
         app.kubernetes.io/component: {{ if eq $name "frontend" }}frontend{{ else }}backend{{ end }}
+      annotations:
+        vault.hashicorp.com/agent-inject: "true"
+        vault.hashicorp.com/role: "smarthr-{{ $.Values.global.namespace }}"
+        vault.hashicorp.com/agent-inject-secret-config: "secret/data/smarthr/{{ $.Values.global.namespace }}"
+        # Same env-file template as postgres above, so every service gets
+        # /vault/secrets/config as sourceable KEY=value lines.
+        vault.hashicorp.com/agent-limits-cpu: "100m"
+        vault.hashicorp.com/agent-limits-mem: "64Mi"
+        vault.hashicorp.com/agent-requests-cpu: "25m"
+        vault.hashicorp.com/agent-requests-mem: "32Mi"
+        vault.hashicorp.com/agent-inject-template-config: |
+          {{`{{- with secret "secret/data/smarthr/`}}{{ $.Values.global.namespace }}{{`" -}}`}}
+          export DATABASE_URL="postgresql://{{ $.Values.config.postgresUser }}:{{`{{ .Data.data.POSTGRES_PASSWORD }}`}}@{{ $.Release.Name }}-postgres:5432/{{ $.Values.config.postgresDb }}"
+          export JWT_SECRET="{{`{{ .Data.data.JWT_SECRET_KEY }}`}}"
+          export SECRET_KEY="{{`{{ .Data.data.SECRET_KEY }}`}}"
+          export POSTGRES_PASSWORD="{{`{{ .Data.data.POSTGRES_PASSWORD }}`}}"
+          {{`{{- end -}}`}}
     spec:
-      automountServiceAccountToken: false
+      automountServiceAccountToken: true
       serviceAccountName: {{ $.Release.Name }}-sa
       securityContext:
         runAsNonRoot: true
@@ -110,23 +148,44 @@ spec:
         - name: {{ $name }}
           image: {{ $.Values.global.imageRegistry }}/{{ index $.Values.images $name }}:{{ $.Values.global.imageTag }}
           imagePullPolicy: IfNotPresent
+          # All backend services (dashboard, document, employee, operations,
+          # recruitment, and presumed auth) run the same
+          # `gunicorn --bind 0.0.0.0:5000 --workers 2 wsgi:app` per their
+          # Dockerfiles. Frontend's image CMD is `nginx -g "daemon off;"`.
+          # Overriding `command` replaces the image's own ENTRYPOINT/CMD, so
+          # both are reproduced explicitly here rather than left to the image.
+          command: ["/bin/sh", "-c"]
+          args:
+            {{- if eq $name "frontend" }}
+            - . /vault/secrets/config && exec nginx -g "daemon off;"
+            {{- else }}
+            - . /vault/secrets/config && exec gunicorn --bind 0.0.0.0:5000 --workers 2 wsgi:app
+            {{- end }}
           ports:
             - containerPort: {{ $svc.targetPort }}
           envFrom:
             - configMapRef:
                 name: {{ $.Release.Name }}-config
-            - secretRef:
-                name: {{ if $.Values.secrets.existingSecret }}{{ $.Values.secrets.existingSecret }}{{ else }}{{ $.Release.Name }}-secrets{{ end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+              {{- if eq $name "frontend" }}
+              # nginx binds port 80, a privileged port — without this,
+              # running as non-root (see pod-level securityContext above)
+              # means bind() fails and the container crash-loops immediately.
+              add: ["NET_BIND_SERVICE"]
+              {{- end }}
           volumeMounts:
             - name: tmp
               mountPath: /tmp
             - name: uploads
               mountPath: /app/uploads
+            {{- if ne $name "frontend" }}
+            - name: instance
+              mountPath: /app/instance
+            {{- end }}
             {{- if eq $name "frontend" }}
             - name: nginx-cache
               mountPath: /var/cache/nginx
@@ -145,6 +204,10 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+        {{- if ne $name "frontend" }}
+        - name: instance
+          emptyDir: {}
+        {{- end }}
         {{- if eq $name "frontend" }}
         - name: nginx-cache
           emptyDir: {}
