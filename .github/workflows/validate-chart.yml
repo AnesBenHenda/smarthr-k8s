@@ -1,0 +1,53 @@
+name: Validate Helm chart
+
+on:
+  pull_request:
+    paths:
+      - 'helm/smarthr/**'
+
+jobs:
+  lint-and-template:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        env: [dev, stage, prod]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.15.0
+
+      - name: helm lint
+        run: |
+          helm lint helm/smarthr \
+            -f helm/smarthr/values.yaml \
+            -f helm/smarthr/values-${{ matrix.env }}.yaml \
+            --set secrets.postgresPassword=dummy \
+            --set secrets.secretKey=dummy-secret-key-at-least-32-chars \
+            --set secrets.jwtSecret=dummy-jwt-secret-at-least-32-chars
+
+      - name: helm template (render + kube-schema validate)
+        run: |
+          helm template smarthr-${{ matrix.env }} helm/smarthr \
+            -f helm/smarthr/values.yaml \
+            -f helm/smarthr/values-${{ matrix.env }}.yaml \
+            --set secrets.postgresPassword=dummy \
+            --set secrets.secretKey=dummy-secret-key-at-least-32-chars \
+            --set secrets.jwtSecret=dummy-jwt-secret-at-least-32-chars \
+            --namespace ${{ matrix.env }} \
+            > /tmp/rendered-${{ matrix.env }}.yaml
+
+      - name: Validate rendered manifests against Kubernetes schemas
+        run: |
+          # kubeconform checks the rendered YAML is structurally valid
+          # Kubernetes API objects, without needing a live cluster
+          curl -sSL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar xz
+          ./kubeconform -strict -summary /tmp/rendered-${{ matrix.env }}.yaml
+
+      - name: Upload rendered manifest (for review)
+        uses: actions/upload-artifact@v4
+        with:
+          name: rendered-${{ matrix.env }}
+          path: /tmp/rendered-${{ matrix.env }}.yaml
