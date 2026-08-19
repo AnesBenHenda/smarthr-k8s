@@ -1,0 +1,27 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: smarthr-prod
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+
+  source:
+    repoURL: https://github.com/AnesBenHenda/smarthr-k8s.git
+    targetRevision: main
+    path: helm/smarthr
+    helm:
+      valueFiles:
+        - values.yaml
+        - values-prod.yaml
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: prod
+
+  # No automated block — sync is manual only, triggered via `argocd app sync smarthr-prod` or the UI.
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true
