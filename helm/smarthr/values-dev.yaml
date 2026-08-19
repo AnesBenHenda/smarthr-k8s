@@ -22,7 +22,7 @@ services:
   dashboard:
     replicas: 1
   frontend:
-    replicas: 1
+    replicas: 2
 ingress:
   host: dev.smarthr.example.com
 autoscaling:
