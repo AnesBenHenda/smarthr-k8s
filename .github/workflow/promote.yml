@@ -1,0 +1,79 @@
+name: Promote environment
+
+on:
+  workflow_dispatch:
+    inputs:
+      from_env:
+        description: "Promote from"
+        required: true
+        type: choice
+        options: [dev, stage]
+      to_env:
+        description: "Promote to"
+        required: true
+        type: choice
+        options: [stage, prod]
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate direction
+        run: |
+          if [ "${{ inputs.from_env }}" = "stage" ] && [ "${{ inputs.to_env }}" = "dev" ]; then
+            echo "Cannot promote backwards"; exit 1
+          fi
+          if [ "${{ inputs.from_env }}" = "dev" ] && [ "${{ inputs.to_env }}" = "prod" ]; then
+            echo "Must go through stage first"; exit 1
+          fi
+
+      - name: Install yq
+        run: sudo snap install yq
+
+      - name: Bump target imageTag
+        id: bump
+        run: |
+          SRC="helm/smarthr/values-${{ inputs.from_env }}.yaml"
+          DST="helm/smarthr/values-${{ inputs.to_env }}.yaml"
+
+          TAG=$(yq '.global.imageTag' "$SRC")
+          CURRENT=$(yq '.global.imageTag' "$DST")
+
+          if [ "$TAG" = "null" ] || [ -z "$TAG" ]; then
+            echo "No imageTag set in $SRC — has dev actually been deployed with a real tag?"
+            exit 1
+          fi
+
+          if [ "$TAG" = "$CURRENT" ]; then
+            echo "no_change=true" >> "$GITHUB_OUTPUT"
+          else
+            yq -i ".global.imageTag = \"${TAG}\"" "$DST"
+            echo "no_change=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "current=$CURRENT" >> "$GITHUB_OUTPUT"
+
+      - name: Open promotion PR
+        if: steps.bump.outputs.no_change == 'false'
+        uses: peter-evans/create-pull-request@v6
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: promote/${{ inputs.from_env }}-to-${{ inputs.to_env }}-${{ github.run_id }}
+          title: "Promote ${{ inputs.from_env }} → ${{ inputs.to_env }}: ${{ steps.bump.outputs.tag }}"
+          body: |
+            Promoting `global.imageTag` from `${{ inputs.from_env }}` to `${{ inputs.to_env }}`.
+
+            **Change:** `${{ steps.bump.outputs.current }}` → `${{ steps.bump.outputs.tag }}`
+
+            All 7 services (auth, employee, operations, recruitment, document, dashboard, frontend) share this tag, so this promotes the whole stack together.
+
+            Merging this lets ArgoCD sync `${{ inputs.to_env }}`.
+            ${{ inputs.to_env == 'prod' && '⚠️ Prod has no automated sync — run `argocd app sync smarthr-prod` after merge.' || '' }}
+          commit-message: "chore: promote ${{ inputs.from_env }} → ${{ inputs.to_env }} (${{ steps.bump.outputs.tag }})"
+
+      - name: No-op notice
+        if: steps.bump.outputs.no_change == 'true'
+        run: echo "${{ inputs.to_env }} is already on tag ${{ steps.bump.outputs.tag }} — nothing to promote."
