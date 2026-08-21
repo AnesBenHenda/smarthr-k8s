@@ -18,6 +18,9 @@ images:
   postgres: postgres
   redis: redis
 
+monitoring:
+  enabled: false
+
 serviceAccount:
   create: true
   name: ""
