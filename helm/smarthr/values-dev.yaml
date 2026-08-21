@@ -3,7 +3,6 @@ global:
   namespace: dev
   env: dev
   domain: dev.smarthr.example.com
-  imageTag: 4fcdfc5ccb7f4dcb0bb96a69aacb8ec1d28f309f
 config:
   corsOrigins: "http://dev.smarthr.example.com:8081,http://dev.smarthr.example.com,http://localhost:8081,http://localhost:3000"
 services:
