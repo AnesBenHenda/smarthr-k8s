@@ -19,7 +19,7 @@ images:
   redis: redis
 
 monitoring:
-  enabled: false
+  enabled: true
 
 serviceAccount:
   create: true
