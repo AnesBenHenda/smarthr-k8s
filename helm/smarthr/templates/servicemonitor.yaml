@@ -1,0 +1,28 @@
+
+{{- if .Values.monitoring.enabled }}
+{{- range $name, $svc := .Values.services }}
+{{- if and $svc.enabled (ne $name "frontend") }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+  namespace: {{ $.Values.global.namespace }}
+  # No "release: <name>" label needed — prometheus.prometheusSpec.serviceMonitorSelectorNilUsesHelmValues
+  # is set to false in monitoring/values-*.yaml, so Prometheus watches all
+  # ServiceMonitors in scope regardless of that label.
+spec:
+  selector:
+    matchLabels:
+      app: {{ $.Release.Name }}-{{ $name }}
+  namespaceSelector:
+    matchNames:
+      - {{ $.Values.global.namespace }}
+  endpoints:
+    - targetPort: {{ $svc.targetPort }}
+      path: /metrics
+      interval: 30s
+{{- end }}
+{{- end }}
+{{- end }}
+ 

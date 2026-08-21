@@ -1,0 +1,72 @@
+# kube-prometheus-stack values — dev
+# Small footprint, short retention, Alertmanager disabled to save resources.
+
+fullnameOverride: monitoring
+
+grafana:
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    hosts:
+      - grafana.dev.smarthr.example.com
+    paths:
+      - /
+  persistence:
+    enabled: true
+    size: 2Gi
+  # Do NOT set adminPassword here — pass it at install/sync time
+  # (--set grafana.adminPassword=... or via Vault/existing secret) so it's
+  # never committed. See README "Secrets" section for the same pattern used
+  # by the app's own DB/JWT secrets.
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
+prometheus:
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    hosts:
+      - prometheus.dev.smarthr.example.com
+    paths:
+      - /
+  prometheusSpec:
+    retention: 7d
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        cpu: 500m
+        memory: 1Gi
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 10Gi
+    # Only scrape ServiceMonitors created for smarthr, not every CRD in the cluster
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+
+alertmanager:
+  enabled: false
+
+kubeStateMetrics:
+  enabled: true
+
+nodeExporter:
+  enabled: true
+
+defaultRules:
+  create: true
+  rules:
+    # Keep noisy etcd/kubeScheduler rules off in a kind/dev cluster where
+    # those components often aren't reachable the same way as managed clusters
+    etcd: false
+    kubeScheduler: false

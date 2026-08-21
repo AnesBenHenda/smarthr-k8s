@@ -222,3 +222,29 @@ spec:
       ports:
         - port: 8200
           protocol: TCP
+
+
+{{- range $name, $svc := .Values.services }}
+{{- if and $svc.enabled (ne $name "frontend") }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $.Release.Name }}-allow-monitoring-scrape-{{ $name }}
+  namespace: {{ $.Values.global.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app: {{ $.Release.Name }}-{{ $name }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              monitoring: "true"
+      ports:
+        - port: {{ $svc.targetPort }}
+          protocol: TCP
+{{- end }}
+{{- end }}

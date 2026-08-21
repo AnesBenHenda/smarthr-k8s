@@ -73,9 +73,6 @@ helm install smarthr-prod smarthr/ \
   --set secrets.secretKey=<secret_key> \
   --set secrets.jwtSecret=<jwt_secret>
 ```
-
-> Always pass secret values as strings. Numeric-looking values (e.g. `--set secrets.postgresPassword=12345`) must be quoted: `--set secrets.postgresPassword="12345"`.
-
 ---
 
 ## Upgrading
