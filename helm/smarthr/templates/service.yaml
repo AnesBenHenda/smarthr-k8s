@@ -34,8 +34,8 @@ kind: Service
 metadata:
   name: {{ $.Release.Name }}-{{ $name }}
   namespace: {{ $.Values.global.namespace }}
-labels:
-  app: {{ $.Release.Name }}-{{ $name }}
+  labels:
+    app: {{ $.Release.Name }}-{{ $name }}
 spec:
   selector:
     app: {{ $.Release.Name }}-{{ $name }}
