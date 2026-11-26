@@ -12,7 +12,30 @@ smarthr-k8s/
 │   ├── dev-application.yaml
 │   ├── stage-application.yaml
 │   ├── prod-application.yaml
-│   └── metrics-server.yaml
+│   ├── metrics-server.yaml
+│   ├── eso-dev.yaml            # External Secrets Operator (wave -1)
+│   ├── monitoring-dev.yaml     # kube-prometheus-stack (wave 0)
+│   ├── monitoring-extras-dev.yaml  # Plain manifests from monitoring/dev/ (wave 2)
+│   ├── loki-dev.yaml           # Loki (wave 1)
+│   ├── fluent-bit-dev.yaml     # Fluent Bit (wave 2)
+│   └── jaeger-dev.yaml         # Jaeger (wave 1)
+├── monitoring/
+│   ├── values-dev.yaml         # kube-prometheus-stack values (Prometheus + Grafana)
+│   ├── loki-values-dev.yaml    # Loki SingleBinary values
+│   ├── fluent-bit-values-dev.yaml  # Fluent Bit DaemonSet values
+│   ├── jaeger-values-dev.yaml  # Jaeger all-in-one values
+│   └── dev/
+│       ├── rules/              # PrometheusRule (SmartHR alerts)
+│       ├── servicemonitors/    # ServiceMonitors (ingress-nginx, postgres, redis)
+│       ├── exporters/          # postgres_exporter and redis_exporter
+│       ├── eso/                # ESO SecretStore + ExternalSecret
+│       ├── dashboards/         # Grafana dashboard ConfigMaps
+│       └── networkpolicies/    # Default-deny + allow rules for monitoring/logging/tracing
+├── docs/
+│   ├── observability-audit.md
+│   ├── observability-progress.md
+│   ├── agent-integration.md    # (Phase 5)
+│   └── otel-followups.md       # App-side SDK changes required for tracing
 ├── k8s/                        # Raw Kubernetes manifests
 │   ├── namespace/
 │   ├── configmap/
@@ -34,15 +57,14 @@ smarthr-k8s/
 │   ├── smarthr/                # Helm chart
 │   │   ├── templates/
 │   │   ├── Chart.yaml
-│   │   ├── values.yaml         # Base values
+│   │   ├── values.yaml         # Base values (stage/prod defaults)
 │   │   ├── values-dev.yaml
 │   │   ├── values-stage.yaml
 │   │   └── values-prod.yaml
 │   ├── README.md
 │   ├── SECURITY.md             # Security model documentation
 │   └── smarthr.crt             # Self-signed TLS cert (dev only, no sensitive data)
-└── screenshots/                # Deployment verification screenshots (per-env resources,
-                                 # NetworkPolicies, securityContext, PVCs, Vault, ArgoCD)
+└── screenshots/                # Deployment verification screenshots
 ```
 
 ---
@@ -178,3 +200,73 @@ ArgoCD itself is currently reached via `kubectl port-forward` (see the note in [
 | frontend | React SPA |
 | postgres | PostgreSQL database |
 | redis | Redis cache |
+
+---
+
+## Observability (dev)
+
+The dev environment includes a full observability stack for the AI incident agent. All components are deployed via ArgoCD with sync waves; nothing requires manual `kubectl apply`.
+
+### What runs where
+
+| Component | Namespace | Purpose |
+|---|---|---|
+| Prometheus + Grafana | `monitoring` | Metrics, dashboards, alerts |
+| Loki | `logging` | Log aggregation |
+| Fluent Bit | `logging` | Log shipping from all pods |
+| Jaeger | `tracing` | Distributed traces |
+| ESO | `external-secrets` | Vault → K8s Secret sync |
+
+> **Alertmanager is intentionally disabled.** Alerts are routed to the AI incident agent rather than a notification gateway.
+
+### Port-forward commands
+
+```bash
+# Grafana UI (dashboards + Loki/Jaeger explore)
+kubectl port-forward -n monitoring svc/monitoring-dev-grafana 3000:80
+# Open: http://localhost:3000  (admin / see grafana-admin secret)
+
+# Prometheus UI (PromQL, targets, rules)
+kubectl port-forward -n monitoring svc/monitoring-prometheus 9090:9090
+# Open: http://localhost:9090
+
+# Jaeger UI (trace search)
+kubectl port-forward -n tracing svc/jaeger-collector 16686:16686
+# Open: http://localhost:16686
+
+# Scale Grafana to 0 when not in use (saves ~128 Mi):
+kubectl scale deploy -n monitoring monitoring-grafana --replicas=0
+# Bring it back:
+kubectl scale deploy -n monitoring monitoring-grafana --replicas=1
+```
+
+### Example queries
+
+**PromQL (Prometheus / Grafana)**
+
+```promql
+# Services with active restarts
+rate(kube_pod_container_status_restarts_total{namespace="dev"}[5m]) > 0
+
+# 5xx error rate by service
+sum by (service) (rate(nginx_ingress_controller_requests{exported_namespace="dev",status=~"5.."}[5m]))
+
+# p95 latency across all dev services
+histogram_quantile(0.95, sum by (le) (rate(nginx_ingress_controller_request_duration_seconds_bucket{exported_namespace="dev"}[5m])))
+
+# OOMKilled pods
+kube_pod_container_status_last_terminated_reason{namespace="dev",reason="OOMKilled"}
+```
+
+**LogQL (Loki / Grafana Explore)**
+
+```logql
+# All errors in dev namespace
+{namespace="dev"} | json | level="error"
+
+# Auth service logs
+{namespace="dev", app="smarthr-auth"} | json
+
+# Logs for a specific trace ID (once OTEL SDK is wired up)
+{namespace="dev"} | json | trace_id="<id>"
+```

@@ -88,6 +88,44 @@ A **ResourceQuota** caps the total resources the namespace can consume, preventi
 
 ---
 
+## Observability Extensions (dev only)
+
+The dev environment adds an observability stack (`monitoring`, `logging`, `tracing` namespaces) for the AI incident agent. The following security controls apply.
+
+### NetworkPolicies for observability namespaces
+
+Each observability namespace has a **default-deny-all** policy. Explicit allows are defined in `monitoring/dev/networkpolicies/`:
+
+| Namespace | Allowed inbound | Allowed outbound |
+|---|---|---|
+| `monitoring` | ingress-nginx → Grafana (:3000), Prometheus (:9090) | Scrape `dev` (:5000, :9187, :9121), `ingress-nginx` (:10254); Grafana → Loki (:3100), Jaeger (:16686); k8s API (:443); DNS |
+| `logging` | Fluent Bit → Loki (:3100 internal); Grafana → Loki (:3100) | Loki (:3100 internal), k8s API (:443); DNS |
+| `tracing` | `dev` → Jaeger OTLP (:4317/:4318); Grafana → Jaeger query (:16686) | DNS |
+
+### New egress rule in `dev` namespace
+
+When `otel.enabled: true` (dev only, default: false), backend pods gain egress to the `tracing` namespace on ports 4317 and 4318 for OTLP trace export. This is blocked in stage and prod.
+
+### Documented exceptions
+
+| Component | Host access required | Reason |
+|---|---|---|
+| Fluent Bit | `/var/log/containers` (read-only hostPath) | Must read container log files from the node |
+| Fluent Bit | Node network namespace | DaemonSet; runs on every node including control-plane |
+| node-exporter | **Disabled** (low-memory profile) | Would require hostPID, hostNetwork, hostPath mounts |
+
+Fluent Bit's hostPath access is scoped to `/var/log/containers` read-only. The chart's default RBAC grants the minimum ClusterRole permissions needed for the Kubernetes metadata filter (get/list/watch pods, namespaces, nodes).
+
+### Grafana admin credential
+
+The Grafana admin password is **not stored in Git**. It must be provided via:
+- An ESO-synced `grafana-admin` Secret in the `monitoring` namespace (recommended), or
+- An ArgoCD parameter override at sync time (`--helm-set grafana.adminPassword=...`).
+
+The default chart password (`prom-operator`) must be rotated before exposing the Grafana ingress.
+
+---
+
 ## What is not implemented
 
 | Control | Reason |
@@ -96,5 +134,4 @@ A **ResourceQuota** caps the total resources the namespace can consume, preventi
 | RBAC Roles | No service communicates with the Kubernetes API |
 | mTLS between services | In-cluster traffic within the namespace is isolated by NetworkPolicy |
 | Image signing | Requires cluster-level admission tooling outside the scope of this chart |
-| External Secrets Operator | Recommended for production but requires ESO to be installed in the cluster |
 | cert-manager | Recommended for production TLS — a self-signed certificate is included for local development only |
