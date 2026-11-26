@@ -13,6 +13,10 @@ spec:
     targetRevision: feat/dev-observability  # TODO: revert to main before merge
     path: helm/smarthr
     helm:
+      # Without this Argo uses the Application name ("smarthr-dev") as the release
+      # name, giving smarthr-dev-* resources. ESO (SA smarthr-sa, host
+      # smarthr-postgres), alert/log label docs and the Vault role expect "smarthr".
+      releaseName: smarthr
       valueFiles:
         - values.yaml
         - values-dev.yaml
