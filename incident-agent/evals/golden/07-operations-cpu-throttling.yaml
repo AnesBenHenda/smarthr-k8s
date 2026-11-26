@@ -18,9 +18,11 @@ tools:
 expected:
   root_cause: [[cpu], [throttl, limit]]
   fix: [[cpu], [limit]]
+  source_doc: pm-009-operations-cpu-throttling.md
   tools: [get_pod_status]
 fake_script:
   - call: [{tool: get_pod_status, args: {pod: smarthr-operations-7cf9f9684d-6lnfm}}, {tool: query_prometheus, args: {query: 'rate(container_cpu_cfs_throttled_periods_total{namespace="dev",pod="smarthr-operations-7cf9f9684d-6lnfm"}[5m]) / rate(container_cpu_cfs_periods_total{namespace="dev",pod="smarthr-operations-7cf9f9684d-6lnfm"}[5m])'}}]
+  - call: [{tool: search_postmortems, args: {query: "SmarthrCPUThrottling operations throttled cpu limit 20m"}}]
   - final:
       summary: The operations container is CPU-throttled 78% of the time.
       probable_cause: The CPU limit of 20m is far too low for the service, so the kernel throttles it.
@@ -29,4 +31,4 @@ fake_script:
         - {tool: get_pod_status, finding: "limits cpu 20m"}
         - {tool: query_prometheus, finding: "throttled periods ratio value=0.78"}
       suggested_fix: Raise the operations CPU limit in helm/smarthr/values-dev.yaml (for example to 200m) and let ArgoCD sync.
-      postmortems: []
+      postmortems: [pm-009-operations-cpu-throttling.md]

@@ -25,6 +25,7 @@ import httpx
 from agent.config import Settings
 from agent.readonly import Backends
 from agent.redaction import redact
+from agent.retrieval import Retriever
 
 _NAME_RE = re.compile(r"^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$")
 _TRACE_ID_RE = re.compile(r"^[0-9a-f]{16,32}$")
@@ -124,9 +125,12 @@ async def _get_json(client: httpx.AsyncClient, path: str, **params: Any) -> Any:
 
 
 class Toolbox:
-    def __init__(self, settings: Settings, backends: Backends) -> None:
+    def __init__(
+        self, settings: Settings, backends: Backends, retriever: Retriever | None = None
+    ) -> None:
         self.settings = settings
         self.backends = backends
+        self.retriever = retriever
         self.ns = settings.namespace
         self._specs: dict[str, ToolSpec] = {s.name: s for s in self._build_specs()}
 
@@ -385,6 +389,39 @@ class Toolbox:
         ]
         return "\n".join(out)
 
+    async def search_postmortems(self, args: dict[str, Any]) -> str:
+        if self.retriever is None:
+            raise ToolInputError("postmortem search is disabled")
+        query = args.get("query")
+        if not isinstance(query, str) or not query.strip() or len(query) > 500:
+            raise ToolInputError("query must be a non-empty string (max 500 chars)")
+        cfg = self.settings.retrieval
+        k = _int_arg(args, "k", cfg.top_k, 1, 5)
+        hits = self.retriever.search(query, k)
+        if not hits:
+            return (
+                f"no past incident above the relevance threshold (index {self.retriever.version}). "
+                "This is not evidence about the current incident."
+            )
+
+        def clip(text: str) -> str:
+            flat = " ".join(text.split())
+            return (
+                flat if len(flat) <= cfg.max_section_chars else flat[: cfg.max_section_chars] + "…"
+            )
+
+        out = [
+            f"{len(hits)} similar past incidents (index {self.retriever.version}); hints only, "
+            "not evidence about the current incident:"
+        ]
+        for h in hits:
+            out += [
+                f"- {h.doc_id} (score {h.score}, matched {h.section}): {h.title}",
+                f"  cause: {clip(h.cause)}",
+                f"  fix: {clip(h.fix)}",
+            ]
+        return "\n".join(out)
+
     # ------------------------------------------------------------------ specs
 
     def _build_specs(self) -> list[ToolSpec]:
@@ -454,6 +491,27 @@ class Toolbox:
                     },
                 },
                 self.get_trace,
+            ),
+            *(
+                [
+                    ToolSpec(
+                        "search_postmortems",
+                        "Search past SmartHR incident postmortems (BM25 keyword search). Use "
+                        "the alert name plus the concrete symptoms you found. Returns file "
+                        "names with cause and fix; cite file names in `postmortems`.",
+                        {
+                            "type": "object",
+                            "properties": {
+                                "query": {"type": "string", "description": "symptoms"},
+                                "k": {"type": "integer", "description": "results, 1-5"},
+                            },
+                            "required": ["query"],
+                        },
+                        self.search_postmortems,
+                    )
+                ]
+                if self.retriever is not None
+                else []
             ),
         ]
 

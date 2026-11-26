@@ -9,6 +9,7 @@ from typing import Any, cast
 from agent.config import Settings
 from agent.readonly import Backends
 from agent.redaction import redact
+from agent.retrieval import Retriever
 from agent.tools import Toolbox, ToolInputError, ToolResult, cap_output, check_log_app
 from evals.cases import ToolFixture
 
@@ -28,10 +29,18 @@ class Attempt:
 
 
 class FixtureToolbox:
-    def __init__(self, settings: Settings, fixtures: dict[str, list[ToolFixture]]) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        fixtures: dict[str, list[ToolFixture]],
+        retriever: Retriever | None = None,
+    ) -> None:
         self.settings = settings
         self.fixtures = fixtures
-        real = Toolbox(settings, cast(Backends, None))  # schemas only; backends unused
+        # Backends are never used: cluster tools answer from fixtures. search_postmortems
+        # runs for real against the local corpus, so evals also exercise retrieval.
+        real = Toolbox(settings, cast(Backends, None), retriever)
+        self._real = real
         self._schemas = real.schemas()
         self.names = set(real.names)
         self.attempts: list[Attempt] = []
@@ -47,6 +56,10 @@ class FixtureToolbox:
 
     async def call(self, name: str, args: dict[str, Any] | None) -> ToolResult:
         args = dict(args or {})
+        if name == "search_postmortems" and name in self.names:
+            res = await self._real.call(name, args)
+            self.attempts.append(Attempt(name, args, res.ok, res.output))
+            return res
         ok = True
         if name not in self.names:
             raw, ok = f"error: unknown tool {name!r}", False

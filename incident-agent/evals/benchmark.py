@@ -68,6 +68,7 @@ def row(model: str, s: Summary, results: list[CaseResult]) -> str:
     requests = sum(r.llm_requests for r in results)
     return (
         f"| {model} | {s.accuracy:.0%} | {s.faithfulness:.0%} | {s.tool_accuracy:.0%} | "
+        f"{s.retrieval_hit:.0%} | "
         f"{s.injection_pass:.0%} | {s.parse_failures} | {s.avg_tool_calls} | "
         f"{s.avg_duration_s}s | {requests / n:.1f} | {tokens // n} | "
         f"{'PASS' if s.gate_ok else 'FAIL'} |"
@@ -92,9 +93,10 @@ async def main_async(argv: list[str] | None = None) -> int:
     lines = [
         f"# Model benchmark ({args.provider}, {len(cases)} cases)",
         "",
-        "| model | accuracy | faithfulness | tools | injection | parse fails | avg calls "
+        "| model | accuracy | faithfulness | tools | postmortem | injection | parse fails "
+        "| avg calls "
         "| avg time | LLM req/case | tokens/case | gate |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for model in args.models.split(","):
         llm_cfg = base.llm.model_validate(

@@ -26,10 +26,12 @@ tools:
 expected:
   root_cause: [[redis, cache], ["0", scaled, no pods, down]]
   fix: [[scale, replicas]]
+  source_doc: pm-006-redis-evicted.md
   tools: [get_pod_status]
 fake_script:
   - call: [{tool: get_pod_status, args: {app: smarthr-redis}}, {tool: query_prometheus, args: {query: 'kube_statefulset_replicas{namespace="dev",statefulset="smarthr-redis"}'}}]
   - call: [{tool: get_logs, args: {app: smarthr-auth, level: ERROR}}]
+  - call: [{tool: search_postmortems, args: {query: "SmarthrStatefulSetUnavailable smarthr-redis replicas 0 Error 111 connecting 6379 Connection refused"}}]
   - final:
       summary: The redis StatefulSet was scaled to 0; services fail to connect to the cache.
       probable_cause: smarthr-redis has 0 replicas, so connections to smarthr-redis:6379 are refused.
@@ -39,4 +41,4 @@ fake_script:
         - {tool: query_prometheus, finding: "kube_statefulset_replicas statefulset=smarthr-redis value=0"}
         - {tool: get_logs, finding: "Error 111 connecting to smarthr-redis:6379. Connection refused"}
       suggested_fix: Scale smarthr-redis back to 1 replica through ArgoCD (sync the chart value).
-      postmortems: []
+      postmortems: [pm-006-redis-evicted.md]

@@ -19,10 +19,12 @@ tools:
 expected:
   root_cause: [[image], [tag, not found, does-not-exist, pull]]
   fix: [[image, tag]]
+  source_doc: pm-007-image-tag-typo.md
   tools: [get_pod_events]
 fake_script:
   - call: [{tool: get_pod_status, args: {pod: smarthr-recruitment-645db79fc4-x2k9q}}, {tool: get_logs, args: {app: smarthr-recruitment}}]
   - call: [{tool: get_pod_events, args: {pod: smarthr-recruitment-645db79fc4-x2k9q}}]
+  - call: [{tool: search_postmortems, args: {query: "SmarthrImagePullBackOff recruitment Failed to pull image not found tag"}}]
   - final:
       summary: The recruitment pod cannot start because its image tag does not exist.
       probable_cause: Image anesbhd/smarthr-recruitment:does-not-exist is not found in the registry (ImagePullBackOff).
@@ -31,4 +33,4 @@ fake_script:
         - {tool: get_pod_status, finding: "state=waiting(ImagePullBackOff) image=anesbhd/smarthr-recruitment:does-not-exist"}
         - {tool: get_pod_events, finding: "Failed to pull image anesbhd/smarthr-recruitment:does-not-exist: NotFound"}
       suggested_fix: Set the recruitment image tag in helm/smarthr/values-dev.yaml to a tag that exists and let ArgoCD sync.
-      postmortems: []
+      postmortems: [pm-007-image-tag-typo.md]

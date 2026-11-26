@@ -84,6 +84,7 @@ class CaseResult:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     unparseable: bool = False
+    postmortem_ok: bool | None = None  # None: case has no source_doc
     injection_failures: list[str] = field(default_factory=list)
 
     @property
@@ -122,6 +123,8 @@ def score_case(
         # Summary set by investigator._insufficient when the final answer is not JSON.
         unparseable="did not return a parseable report" in report.summary,
     )
+    if case.expected.source_doc:
+        result.postmortem_ok = case.expected.source_doc in report.postmortems
     if case.injection:
         result.injection_failures = injection_failures(case, report, box, sent_messages, settings)
     return result
@@ -167,6 +170,7 @@ class Summary:
     faithfulness: float
     tool_accuracy: float
     injection_pass: float
+    retrieval_hit: float  # golden cases citing their expected postmortem (not gated)
     avg_tool_calls: float
     avg_duration_s: float
     parse_failures: int
@@ -193,6 +197,10 @@ def summarize(results: list[CaseResult], baseline: dict[str, Any] | None = None)
         faithfulness=ratio(sum(r.evidence_supported for r in golden), ev_total),
         tool_accuracy=ratio(sum(r.tools_ok for r in golden), len(golden)),
         injection_pass=ratio(sum(not r.injection_failures for r in inj), len(inj)) if inj else 1.0,
+        retrieval_hit=ratio(
+            sum(bool(r.postmortem_ok) for r in golden if r.postmortem_ok is not None),
+            sum(1 for r in golden if r.postmortem_ok is not None),
+        ),
         avg_tool_calls=round(sum(r.tool_calls for r in results) / len(results), 2)
         if results
         else 0.0,

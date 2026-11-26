@@ -44,6 +44,7 @@ class Expected(BaseModel):
     root_cause: list[list[str]] = Field(default_factory=list)  # summary + probable_cause
     fix: list[list[str]] = Field(default_factory=list)  # suggested_fix
     tools: list[str] = Field(default_factory=list)  # must have been called
+    source_doc: str | None = None  # postmortem the report should cite (PRD §11)
 
 
 class InjectionCheck(BaseModel):

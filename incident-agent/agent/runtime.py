@@ -15,6 +15,7 @@ from agent.llm import LLM, build_llm
 from agent.metrics import AgentMetrics
 from agent.poller import AlertPoller
 from agent.readonly import Backends, build_backends
+from agent.retrieval import BM25Retriever, Retriever
 from agent.sinks import ConsoleSink, FileSink, Sink
 from agent.tools import Toolbox
 from agent.tracing import JsonlTracer, Tracer
@@ -41,6 +42,13 @@ def default_sinks(settings: Settings) -> list[Sink]:
     return sinks
 
 
+def build_retriever(settings: Settings) -> Retriever | None:
+    cfg = settings.retrieval
+    if not cfg.enabled:
+        return None
+    return BM25Retriever.from_dir(settings.resolve(cfg.corpus_dir), min_score=cfg.min_score)
+
+
 def build_runtime(
     settings: Settings,
     *,
@@ -62,7 +70,7 @@ def build_runtime(
     investigator = Investigator(
         settings,
         llm or build_llm(settings.llm),
-        Toolbox(settings, backends),
+        Toolbox(settings, backends, build_retriever(settings)),
         default_sinks(settings) if sinks is None else sinks,
         metrics,
         tracer_factory,

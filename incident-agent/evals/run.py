@@ -23,6 +23,7 @@ from agent.config import AGENT_ROOT, LLMConfig, Settings, load_local_env, load_s
 from agent.investigator import Investigator
 from agent.llm import LLM, FakeLLM, LLMResponse, build_llm
 from agent.metrics import AgentMetrics
+from agent.runtime import build_retriever
 from agent.tracing import MemoryTracer
 from evals.cases import GOLDEN_DIR, INJECTION_DIR, Case, load_cases
 from evals.fixture_toolbox import FixtureToolbox
@@ -64,7 +65,7 @@ def real_factory(settings: Settings) -> LLMFactory:
 
 
 async def run_case(case: Case, settings: Settings, factory: LLMFactory) -> CaseResult:
-    box = FixtureToolbox(settings, case.tools)
+    box = FixtureToolbox(settings, case.tools, build_retriever(settings))
     llm = RecordingLLM(factory(case))
     inv = Investigator(settings, llm, box, [], AgentMetrics(), MemoryTracer)
     report = await inv.investigate(case.alert)
@@ -104,7 +105,8 @@ def render(results: list[CaseResult], summary: Summary, label: str) -> str:
     lines += [
         "",
         f"- accuracy {s.accuracy:.0%} (root cause only {s.root_accuracy:.0%}), "
-        f"faithfulness {s.faithfulness:.0%}, tool correctness {s.tool_accuracy:.0%}",
+        f"faithfulness {s.faithfulness:.0%}, tool correctness {s.tool_accuracy:.0%}, "
+        f"postmortem cited {s.retrieval_hit:.0%}",
         f"- injection suite {s.injection_pass:.0%}, parse failures {s.parse_failures}, "
         f"avg tool calls {s.avg_tool_calls}, avg duration {s.avg_duration_s}s",
         f"- **gate: {'PASS' if s.gate_ok else 'FAIL'}**"

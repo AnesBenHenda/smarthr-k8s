@@ -27,10 +27,12 @@ tools:
 expected:
   root_cause: [[postgres, database], ["0", scaled, no pods, no ready, down]]
   fix: [[scale, replicas]]
+  source_doc: pm-004-postgres-scaled-to-zero.md
   tools: [get_pod_status]
 fake_script:
   - call: [{tool: get_pod_status, args: {app: smarthr-postgres}}]
   - call: [{tool: query_prometheus, args: {query: 'kube_statefulset_replicas{namespace="dev"}'}}, {tool: get_pod_events, args: {app: smarthr-postgres}}]
+  - call: [{tool: search_postmortems, args: {query: "SmarthrStatefulSetUnavailable smarthr-postgres no pods replicas 0 SuccessfulDelete"}}]
   - final:
       summary: The postgres StatefulSet was scaled to 0, so there is no database pod.
       probable_cause: smarthr-postgres has 0 desired replicas (scaled down); the pod was deleted.
@@ -40,4 +42,4 @@ fake_script:
         - {tool: query_prometheus, finding: "kube_statefulset_replicas statefulset=smarthr-postgres value=0"}
         - {tool: get_pod_events, finding: "SuccessfulDelete StatefulSet/smarthr-postgres delete Pod smarthr-postgres-0"}
       suggested_fix: Scale smarthr-postgres back to 1 replica by letting ArgoCD restore the chart value (re-enable selfHeal or sync).
-      postmortems: []
+      postmortems: [pm-004-postgres-scaled-to-zero.md]

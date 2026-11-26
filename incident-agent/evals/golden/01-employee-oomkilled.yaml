@@ -23,10 +23,12 @@ tools:
 expected:
   root_cause: [[oom, out of memory, memory limit]]
   fix: [[memory], [limit]]
+  source_doc: pm-001-employee-oomkilled-export.md
   tools: [get_pod_status]
 fake_script:
   - call: [{tool: get_pod_status, args: {pod: smarthr-employee-85f7bf468d-kjtg2}}]
   - call: [{tool: get_pod_events, args: {pod: smarthr-employee-85f7bf468d-kjtg2}}]
+  - call: [{tool: search_postmortems, args: {query: "SmarthrPodOOMKilled smarthr-employee OOMKilled exit 137 CrashLoopBackOff memory limit 48Mi"}}]
   - final:
       summary: smarthr-employee is crash-looping because the container is OOMKilled.
       probable_cause: The 48Mi memory limit is below what the service needs (OOMKilled, exit 137).
@@ -35,4 +37,4 @@ fake_script:
         - {tool: get_pod_status, finding: "restarts=6 last_terminated=OOMKilled exit=137, memory limit 48Mi"}
         - {tool: get_pod_events, finding: "BackOff x14 restarting failed container employee"}
       suggested_fix: Raise the employee memory limit in helm/smarthr/values-dev.yaml and let ArgoCD sync.
-      postmortems: []
+      postmortems: [pm-001-employee-oomkilled-export.md]

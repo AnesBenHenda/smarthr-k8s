@@ -24,9 +24,11 @@ tools:
 expected:
   root_cause: [[readiness], [probe]]
   fix: [[probe]]
+  source_doc: pm-008-readiness-probe-path.md
   tools: [get_pod_events]
 fake_script:
   - call: [{tool: get_pod_status, args: {pod: smarthr-auth-6c9d7f5b8-qw7rt}}, {tool: get_pod_events, args: {pod: smarthr-auth-6c9d7f5b8-qw7rt}}]
+  - call: [{tool: search_postmortems, args: {query: "SmarthrPodNotReady Readiness probe failed HTTP probe failed statuscode 404"}}]
   - final:
       summary: The auth pod runs but never becomes ready because its readiness probe gets 404.
       probable_cause: The readiness probe path is wrong (HTTP probe returns 404), so the container stays unready.
@@ -35,4 +37,4 @@ fake_script:
         - {tool: get_pod_status, finding: "phase=Running ready=False restarts=0, condition Ready=False"}
         - {tool: get_pod_events, finding: "Unhealthy x31: Readiness probe failed: HTTP probe failed with statuscode: 404"}
       suggested_fix: Fix the readinessProbe httpGet path for auth in the chart values and let ArgoCD sync.
-      postmortems: []
+      postmortems: [pm-008-readiness-probe-path.md]

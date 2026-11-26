@@ -37,7 +37,12 @@ DEMO_SCRIPT = [
                     "query": f'container_memory_working_set_bytes{{namespace="dev",pod="{POD}"}}',
                     "minutes": 30,
                 },
-            )
+            ),
+            ToolCall(
+                "c5",
+                "search_postmortems",
+                {"query": "SmarthrPodOOMKilled OOMKilled exit 137 CrashLoopBackOff memory limit"},
+            ),
         ],
     ),
     LLMResponse(
@@ -62,7 +67,7 @@ DEMO_SCRIPT = [
                 ],
                 "suggested_fix": "Raise employee resources.limits.memory in "
                 "helm/smarthr/values-dev.yaml (e.g. 128Mi) and let ArgoCD sync.",
-                "postmortems": [],
+                "postmortems": ["pm-001-employee-oomkilled-export.md"],
             }
         )
     ),

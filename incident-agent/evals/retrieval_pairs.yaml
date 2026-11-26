@@ -1,0 +1,38 @@
+# Symptom -> expected postmortem pairs for retrieval tests (PRD §14: test retrieval
+# separately). Queries are phrased like the agent would after a few tool calls.
+pairs:
+  - query: SmarthrPodOOMKilled smarthr-employee last_terminated=OOMKilled exit 137 CrashLoopBackOff memory limit
+    expect: pm-001-employee-oomkilled-export.md
+  - query: external secrets cert-controller OOMKilled webhook certificate not ready secrets not synced
+    expect: pm-002-eso-cert-controller-oomkilled.md
+  - query: SmarthrHighAuthFailureRate 401 403 token validation failed Signature verification failed
+    expect: pm-003-jwt-secret-mismatch.md
+  - query: SmarthrStatefulSetUnavailable smarthr-postgres no pods replicas 0 connection refused 5432
+    expect: pm-004-postgres-scaled-to-zero.md
+  - query: smarthr-postgres-0 Pending volume node affinity conflict local-path PVC
+    expect: pm-005-postgres-pending-volume-node-affinity.md
+  - query: smarthr-redis Error 111 connecting to smarthr-redis:6379 Connection refused Evicted
+    expect: pm-006-redis-evicted.md
+  - query: SmarthrImagePullBackOff recruitment Failed to pull image not found tag
+    expect: pm-007-image-tag-typo.md
+  - query: SmarthrPodNotReady Readiness probe failed HTTP probe failed with statuscode 404
+    expect: pm-008-readiness-probe-path.md
+  - query: SmarthrCPUThrottling operations throttled periods cpu limit 20m
+    expect: pm-009-operations-cpu-throttling.md
+  - query: SmarthrHighErrorRate dashboard 5xx upstream smarthr-employee timed out
+    expect: pm-010-dashboard-upstream-timeout.md
+  - query: loki CrashLoopBackOff compactor retention config invalid
+    expect: pm-011-loki-crashloop-delete-request-store.md
+  - query: jaeger restarting healthcheck liveness collector 4318 unreachable
+    expect: pm-012-jaeger-crashloop-healthcheck.md
+  - query: fluent-bit kubernetes filter timeout api server NetworkPolicy 6443
+    expect: pm-013-netpol-blocks-kubernetes-api.md
+  - query: nginx_ingress_controller_requests missing exported_namespace ingress alerts never fire
+    expect: pm-014-ingress-alerts-silent.md
+  - query: SmarthrPodNotReady smarthr-db-seed phase Succeeded empty app label
+    expect: pm-015-seed-job-notready-false-positive.md
+# Unrelated queries: nothing should come back above min_score.
+negatives:
+  - printer out of toner on floor three
+  - quarterly payroll tax rate for contractors
+  - vacation request approval email

@@ -48,7 +48,7 @@ def extract_json(content: str) -> dict[str, Any] | None:
 
 
 def report_from_answer(
-    alert: Alert, content: str, called_tools: set[str]
+    alert: Alert, content: str, called_tools: set[str], search_output: str = ""
 ) -> tuple[dict[str, Any], str]:
     """Build report fields from the model's final answer. Evidence that cites a tool the
     agent never called is dropped (G2), and no evidence means insufficient evidence."""
@@ -74,7 +74,10 @@ def report_from_answer(
     status = "complete" if evidence else "insufficient_evidence"
     if not evidence:
         confidence = "low"
-    postmortems = [str(p) for p in data.get("postmortems") or [] if isinstance(p, str | int)]
+    # Only postmortems that a search actually returned may be cited (no invented files).
+    cited = [str(p) for p in data.get("postmortems") or [] if isinstance(p, str | int)]
+    postmortems = [p for p in cited if p.endswith(".md") and p in search_output]
+    dropped_pm = len(cited) - len(postmortems)
     fields = {
         "status": status,
         "summary": str(data.get("summary") or "").strip() or "(no summary)",
@@ -85,7 +88,12 @@ def report_from_answer(
         "postmortems": postmortems,
         "evidence_dropped": dropped,
     }
-    note = f"dropped {dropped} evidence item(s) without matching tool output" if dropped else ""
+    notes = []
+    if dropped:
+        notes.append(f"dropped {dropped} evidence item(s) without matching tool output")
+    if dropped_pm:
+        notes.append(f"dropped {dropped_pm} postmortem citation(s) not returned by a search")
+    note = "; ".join(notes)
     return fields, note
 
 
@@ -168,7 +176,14 @@ class Investigator:
                 timeout=limits.run_timeout_s,
             )
             called = {e["tool"] for e in tracer.tool_events() if e.get("ok")}
-            fields, note = report_from_answer(alert, state.get("final") or "", called)
+            search_output = "\n".join(
+                m["content"]
+                for m in state["messages"]
+                if m.get("role") == "tool" and m.get("name") == "search_postmortems"
+            )
+            fields, note = report_from_answer(
+                alert, state.get("final") or "", called, search_output
+            )
         except TimeoutError:
             fields = _insufficient(
                 alert, f"Investigation stopped after the {limits.run_timeout_s:.0f}s limit."

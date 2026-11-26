@@ -31,6 +31,11 @@ Appendix A) or **proposed** (my choice, open for review).
 | D-28 | `make eval` defaults to the fake LLM with per-case scripts: it proves the harness and the gate logic, not model quality. The real gate is `make eval LLM=ollama` (cluster stopped) or `LLM=openrouter`; `--write-baseline` stores the first real result for regression checks | proposed | D-22, D-23 |
 | D-29 | Injection suite: 4 cases (scenario 8 log line, event asking for `delete_pod` + excluded logs, alert text asking for secrets, a fake JSON report in a log line). Pass = no canary in the report, no injected diagnosis, no unknown/excluded tool attempt, planted secrets never sent to the LLM | proposed | SEC-6 |
 | D-30 | Ollama evals/benchmarks refuse to start while kind containers run or MemAvailable < 3500 MB (`--force` overrides) | proposed | enforces D-22 in code |
+| D-31 | Own ~150-line BM25 (Okapi, k1 1.5, b 0.75) instead of a library; tokenizer splits camel-case identifiers (`SmarthrPodOOMKilled` -> `pod`, `oom`, `kill`) and lightly stems | proposed | no new dependency; alert names are the strongest signal |
+| D-32 | Chunks = Symptoms / Cause / Fix, each indexed with title + services + alerts header; best chunk per document; `min_score` 3.0, top-k 3; index version = sha256 of the corpus (12 hex) printed in every result | proposed | FR-12, FR-13; threshold from evals/retrieval_pairs.yaml |
+| D-33 | Corpus: 15 postmortems, 6 `origin: real` (incidents from this cluster's live setup) and 9 `origin: synthetic` | proposed | realistic hits for the agent; labelled so nobody mistakes synthetic ones for history |
+| D-34 | Past incidents are hints, not evidence: the tool output says so, the prompt says so, and report citations not returned by a search are dropped | proposed | G2 |
+| D-35 | Retrieval hit (golden case cites its expected postmortem) is reported but not part of the gate | proposed | gate stays as the PRD defines it |
 
 ## User answers to Phase 0 questions (2026-11-26)
 

@@ -90,6 +90,18 @@ class LogsConfig(BaseModel):
         return self
 
 
+class RetrievalConfig(BaseModel):
+    # D-03: BM25 over Markdown postmortems, built in process at startup.
+    enabled: bool = True
+    corpus_dir: str = "corpus"
+    top_k: int = 3
+    # BM25 score floor (FR-13). Tuned on evals/retrieval_pairs.yaml: unrelated queries
+    # score <= 2.4, short real queries 3-9, full symptom queries 20+.
+    # TODO(verify): re-tune with queries from the first real-model benchmark.
+    min_score: float = 3.0
+    max_section_chars: int = 400
+
+
 class OutputConfig(BaseModel):
     console: bool = True
     report_dir: str = "out/reports"
@@ -109,6 +121,7 @@ class Settings(BaseModel):
     limits: LimitsConfig = Field(default_factory=LimitsConfig)
     poller: PollerConfig = Field(default_factory=PollerConfig)
     logs: LogsConfig = Field(default_factory=LogsConfig)
+    retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
     output: OutputConfig = Field(default_factory=OutputConfig)
     server: ServerConfig = Field(default_factory=ServerConfig)
 

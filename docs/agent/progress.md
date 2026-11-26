@@ -100,3 +100,28 @@ docker start $(docker ps -aq --filter label=io.x-k8s.kind.cluster)
 ### TODO(verify)
 - Faithfulness heuristic vs a human reading of real-model reports (first benchmark run)
 - Keyword groups may be too strict or loose for real phrasing; adjust after the first benchmark, not before
+
+## Phase 3: BM25 retrieval (2026-11-26)
+
+- [x] `incident-agent/corpus/`: 15 postmortems (Symptoms / Cause / Fix; header `origin`, `services`, `alerts`) + README; 6 real, 9 synthetic (D-33)
+- [x] `agent/retrieval.py`: `Retriever` protocol, `BM25Retriever` (D-31, D-32), corpus validation (missing section = error)
+- [x] Tool `search_postmortems` (enabled by `retrieval.enabled`): top-k with cause/fix excerpts, index version, "hints only" wording; same caps and redaction as other tools
+- [x] Investigator drops postmortem citations a search did not return (D-34); prompt rule 6
+- [x] Evals: real retriever inside the fixture toolbox, `source_doc` per golden case, "postmortem cited" metric (D-35); demo now cites pm-001
+- [x] `evals/retrieval_pairs.yaml`: 15 symptom -> document pairs + 3 unrelated queries
+
+### Checks
+| Check | Result |
+|---|---|
+| `uv run ruff check .` / `ruff format --check .` | ✅ clean |
+| `uv run pytest -q` | ✅ 115 passed (13 retrieval tests) |
+| Retrieval pairs | ✅ hit@1 15/15, hit@3 15/15; unrelated queries: no result above 3.0 (max 2.4) |
+| `make eval` (fake LLM) | ✅ gate PASS, postmortem cited 7/7 |
+| `make demo` | ✅ cites pm-001, cluster requests all GET |
+| MemAvailable | 1688 MB at start, 1675 MB at end |
+
+No cluster access in Phase 3.
+
+### TODO(verify)
+- `min_score` 3.0 against the queries a real model writes (first benchmark run)
+- Phase 4 image: copy `corpus/` and `prompts/` into the image (read-only rootfs is fine, the index lives in memory)
