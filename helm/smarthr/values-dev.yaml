@@ -5,17 +5,24 @@ global:
   domain: dev.smarthr.example.com
 config:
   corsOrigins: "http://dev.smarthr.example.com:8081,http://dev.smarthr.example.com,http://localhost:8081,http://localhost:3000"
+# metrics: false = no ServiceMonitor. Only dashboard serves /metrics today; the
+# others returned 404 (verified on kind 2026-11-26). See docs/otel-followups.md.
 services:
   auth:
     replicas: 1
+    metrics: false
   employee:
     replicas: 1
+    metrics: false
   operations:
     replicas: 1
+    metrics: false
   recruitment:
     replicas: 1
+    metrics: false
   document:
     replicas: 1
+    metrics: false
   dashboard:
     replicas: 1
   frontend:

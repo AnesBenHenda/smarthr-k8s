@@ -1,7 +1,8 @@
 
 {{- if .Values.monitoring.enabled }}
 {{- range $name, $svc := .Values.services }}
-{{- if and $svc.enabled (ne $name "frontend") }}
+{{- /* services.<name>.metrics: false skips services without a /metrics endpoint (default: scrape) */}}
+{{- if and $svc.enabled (ne $name "frontend") (ne (toString $svc.metrics) "false") }}
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
