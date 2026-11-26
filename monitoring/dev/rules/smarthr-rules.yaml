@@ -63,6 +63,8 @@ spec:
               kube_pod_status_ready{namespace="dev", condition="false"} == 1
             ) * on(namespace, pod) group_left(label_app)
             kube_pod_labels{namespace="dev"}
+            # Completed Job pods (e.g. smarthr-db-seed) stay ready=false forever.
+            unless on(namespace, pod) (kube_pod_status_phase{namespace="dev", phase="Succeeded"} == 1)
           # PRD spec: for 2m (longer than the default 1m to reduce readiness-probe flaps)
           for: 2m
           labels:
