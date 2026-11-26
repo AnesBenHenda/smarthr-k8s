@@ -158,3 +158,72 @@ These dev Application sources point at `feat/dev-observability` so ArgoCD deploy
 - `argo-server/monitoring-extras-dev.yaml`: `monitoring/dev` path source
 
 Each line carries `# TODO: revert to main before merge`. Stage/prod Applications are untouched.
+
+## Live verification on kind (2026-11-26)
+
+Cluster: the existing `kind-smarthr` cluster (the user's choice), reduced from 3 to
+2 nodes for memory. `smarthr-worker2` was drained, its container stopped and its
+Node object removed. It is not deleted: `docker start smarthr-worker2` brings it
+back, together with the old `monitoring-dev` Prometheus volume stored on it.
+The committed `k8s/kind-config.yaml` describes the target single-node cluster.
+
+### Memory after each step (host MemAvailable; stop rule < 700 MB)
+
+| Step | Nodes (docker stats) | MemAvailable |
+|---|---|---|
+| Start (ArgoCD, Vault, ingress-nginx, metrics-server, 3 nodes) | 1.19 GiB + 436 MiB + 305 MiB | 1291 MB |
+| ESO | 1.38 GiB + 461 MiB + 535 MiB | 1323 MB |
+| smarthr-dev applied (pods waiting on Secret) | 1.29 GiB + 365 MiB + 547 MiB | 727 MB → 583 MB, swap full: **stopped**, user closed Firefox |
+| worker2 removed | 1.54 GiB + 1.20 GiB | 2222 MB |
+| monitoring (Prometheus, Grafana, KSM, operator) | | 1960 MB |
+| extras (rules, ESO objects, exporters, netpols) + SmartHR pods running | | 1267 MB |
+| pass 2: Grafana scaled to 0 | | 1476 MB |
+| Loki | | 1623 MB |
+| Fluent Bit (2 pods) | | 1289 MB |
+| Jaeger | 1.49 GiB + 2.33 GiB | 1233 MB |
+
+Actual usage per namespace with everything up except Grafana (`kubectl top`):
+dev 748Mi · monitoring 367Mi · logging 148Mi · tracing ~11Mi (empty store) ·
+argocd 439Mi · ingress-nginx 218Mi · external-secrets 82Mi · vault 64Mi.
+Observability total ≈ 526Mi (≈ 790Mi with Grafana), within the 1.2 GB budget.
+
+### Verified live
+- All dev Applications Synced/Healthy: eso-dev, smarthr-dev, monitoring-dev, monitoring-extras-dev, loki-dev, fluent-bit-dev, jaeger-dev
+- ESO → Vault works; Secret `smarthr-vault-secrets` keys: `DATABASE_URL, JWT_SECRET, POSTGRES_PASSWORD, SECRET_KEY` (item 1 confirmed live)
+- `smarthr-db-seed` Job completed (Vault Agent injection works in dev)
+- Prometheus: 18/18 targets up; 10 SmartHR rules loaded, health ok; `promtool check rules` SUCCESS
+- `SmarthrImagePullBackOff` fired with the full label contract (standalone pod `app=smarthr-chaos-test`, deleted afterwards)
+- LogQL `{namespace="dev", app="smarthr-auth"}` returns lines
+- Jaeger pipeline: telemetrygen → OTLP/HTTP `jaeger-collector.tracing.svc:4318` → 5 traces via `/api/v3/traces` (test pod deleted)
+
+### Fixed during the live run (all committed on feat/dev-observability)
+- `dev-application.yaml`: `helm.releaseName: smarthr` (Argo defaulted to `smarthr-dev`, so every name was `smarthr-dev-*`)
+- `eso-dev.yaml`: cert-controller limit 32Mi → 128Mi (OOMKilled)
+- `monitoring/dev/namespaces/`: create `logging`/`tracing` before extras NetworkPolicies (sync failed)
+- ServiceMonitors only for services that serve `/metrics` (`services.<name>.metrics: false`; 5 targets returned 404)
+- ingress-nginx: metrics Service on 10254; `honorLabels: true`, otherwise `namespace`/`service` become `exported_*` and the ingress rules never match
+- Prometheus egress to CoreDNS 9153
+- `SmarthrPodNotReady` ignores `Succeeded` pods (fired for the completed seed Job)
+- Exporter CPU limits raised (`SmarthrCPUThrottling` fired at 57–58 %)
+- Loki 3.6: `compactor.delete_request_store: filesystem` (CrashLoopBackOff without it)
+- Jaeger 2.23: `healthcheckv2.http.endpoint` (CrashLoopBackOff without it)
+- NetworkPolicies: Jaeger pod label is `jaeger`, not `jaeger-collector`; API server egress via `ipBlock 172.19.0.0/16:6443` (Fluent Bit and Grafana sidecar could not reach the API)
+
+### Live changes outside Git (not GitOps; documented)
+- ingress-nginx controller: `--enable-metrics=true` (off by default in v1.15; README install step updated)
+- `monitoring-dev` Application: `selfHeal: false` and Grafana scaled to 0. Restore with `kubectl apply -n argocd -f argo-server/monitoring-dev.yaml`
+- `smarthr-dev`: one stuck sync terminated and a sync of `uploads-pvc` only (after the empty PVCs on worker2 were recreated)
+
+### Found, not fixed
+- Auth service logs the attempted `email` on failed logins, so personal data ends up in Loki. Redact in the agent, or mask in Fluent Bit later.
+- Jaeger 2.23 has no legacy `/api/*` query endpoints (404); Grafana's Jaeger datasource may not work. Unchecked because Grafana was scaled to 0.
+- The `smarthr-db-seed` Job pod has no `app` label, so alerts about it carry `app=""`.
+- kube-prometheus-stack default rules fire alongside the SmartHR rules (`Watchdog`, `InfoInhibitor`, `PrometheusNotConnectedToAlertmanagers`, `CPUThrottlingHigh`, …). The agent filters on the `Smarthr` prefix; disabling the default rules would also save Prometheus memory.
+- `seed-job.yaml` always uses Vault Agent (see item 1 above).
+
+### Remaining TODO(verify)
+- Ingress alerts (`SmarthrHighErrorRate`, `SmarthrHighAuthFailureRate`, `SmarthrHighLatency`) and the OOM/restart/unavailable alerts have not fired yet. Run chaos scenarios 1–4 and 7.
+- Grafana datasource UIDs and the Loki → Jaeger derived field; Grafana Jaeger datasource against the v3 API
+- Jaeger gRPC query port 16685 not queried
+- Ollama at `172.19.0.1:11434` from a pod (needs `OLLAMA_HOST=0.0.0.0:11434`)
+- Item 5 (memory table from `helm template` requests/limits in `docs/observability-audit.md`) is still open; the live usage above is measured, not rendered

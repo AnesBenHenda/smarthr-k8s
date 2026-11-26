@@ -83,11 +83,15 @@ smarthr-k8s/
 ## Quick Start — Local (kind)
 
 ```bash
-# Create a local cluster
+# Create a local cluster (single node "smarthr-dev", context kind-smarthr-dev;
+# one node fits the 8 GB low-memory profile)
 kind create cluster --config k8s/kind-config.yaml
 
-# Install NGINX Ingress Controller
-kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/kind/deploy.yaml
+# Install NGINX Ingress Controller (pinned) and enable its Prometheus metrics,
+# which are off by default in v1.15; the SmartHR ingress alerts depend on them
+kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.15.0/deploy/static/provider/kind/deploy.yaml
+kubectl patch deployment ingress-nginx-controller -n ingress-nginx --type=json \
+  -p='[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--enable-metrics=true"}]'
 
 # Add the domain to /etc/hosts
 echo "127.0.0.1 dev.smarthr.example.com" | sudo tee -a /etc/hosts
@@ -156,7 +160,7 @@ Two secrets workflows are supported.
 
 The dev environment uses **Vault Agent injection** instead of native Secrets — pods never receive secrets via K8s `Secret` objects; the Vault Agent sidecar fetches them directly from Vault and writes them to an in-memory volume.
 
-- Workloads authenticate to Vault via the `smarthr-dev` Kubernetes auth role, scoped to the `smarthr` service account in the `dev` namespace.
+- Workloads authenticate to Vault via the `smarthr-dev` Kubernetes auth role, scoped to the `smarthr-sa` service account in the `dev` namespace (the chart's `{{ .Release.Name }}-sa`, release `smarthr`). In dev, ESO uses the same role and service account to sync `smarthr-vault-secrets`.
 - Enable injection on a pod by adding the standard Vault Agent annotations to its template (`vault.hashicorp.com/agent-inject: "true"`, `vault.hashicorp.com/role: "smarthr-dev"`, plus one `agent-inject-secret-*` annotation per secret path).
 - Vault itself is currently reached via `kubectl port-forward`; a stable Ingress-based path (via the AWS Load Balancer Controller) is planned so it doesn't require local port-forwarding.
 - See `screenshots/vault-cluster.png` and `screenshots/vault-secrets.png` for the running setup.
@@ -234,11 +238,34 @@ kubectl port-forward -n monitoring svc/monitoring-prometheus 9090:9090
 kubectl port-forward -n tracing svc/jaeger-collector 16686:16686
 # Open: http://localhost:16686
 
-# Scale Grafana to 0 when not in use (saves ~128 Mi):
-kubectl scale deploy -n monitoring monitoring-grafana --replicas=0
-# Bring it back:
-kubectl scale deploy -n monitoring monitoring-grafana --replicas=1
+# Scale Grafana to 0 when not in use (saves ~270 Mi with its sidecars).
+# selfHeal would undo a plain scale, so pause it on monitoring-dev first:
+kubectl patch application monitoring-dev -n argocd --type=merge \
+  -p '{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":false}}}}'
+kubectl scale deploy -n monitoring monitoring-dev-grafana --replicas=0
+# Note: auto-sync still runs on every new commit to the tracked branch and
+# brings Grafana back. To restore Grafana and self-heal, re-apply the app:
+kubectl apply -n argocd -f argo-server/monitoring-dev.yaml
 ```
+
+### Chaos tests and the 1-node kind cluster
+
+- The local cluster is a **single kind node** (`k8s/kind-config.yaml`); there is
+  room for SmartHR plus the observability stack (about 1.2 GB) only on one node.
+- `smarthr-dev` has `selfHeal: true`, so ArgoCD reverts manual chaos faults
+  within seconds. **Pause self-heal before a chaos test** and restore it after:
+
+```bash
+kubectl patch application smarthr-dev -n argocd --type=merge \
+  -p '{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":false}}}}'
+# ... run the scenario from docs/agent-integration.md section 6 ...
+kubectl patch application smarthr-dev -n argocd --type=merge \
+  -p '{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":true}}}}'
+```
+
+  Don't push to the tracked branch during a test: a new revision triggers
+  auto-sync and undoes the fault. The agent contract (URLs, alert and log labels,
+  all chaos commands) is in `docs/agent-integration.md`.
 
 ### Example queries
 
@@ -261,8 +288,8 @@ kube_pod_container_status_last_terminated_reason{namespace="dev",reason="OOMKill
 **LogQL (Loki / Grafana Explore)**
 
 ```logql
-# All errors in dev namespace
-{namespace="dev"} | json | level="error"
+# All errors in dev namespace (services log `levelname`, not `level`)
+{namespace="dev"} | json | levelname="ERROR"
 
 # Auth service logs
 {namespace="dev", app="smarthr-auth"} | json
