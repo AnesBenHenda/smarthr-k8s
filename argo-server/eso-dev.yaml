@@ -1,0 +1,52 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: eso-dev
+  namespace: argocd
+  annotations:
+    # Wave -1: install ESO operator before kube-prometheus-stack (wave 0) so its
+    # CRDs (SecretStore, ExternalSecret) exist before monitoring-extras-dev applies them.
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  project: default
+  source:
+    repoURL: https://charts.external-secrets.io
+    chart: external-secrets
+    # TODO(verify): pin to latest stable — run: helm search repo external-secrets/external-secrets --versions
+    targetRevision: 0.10.7
+    helm:
+      values: |
+        # Low-memory profile: ESO operator + webhook + cert-controller
+        resources:
+          requests:
+            cpu: 25m
+            memory: 32Mi
+          limits:
+            cpu: 100m
+            memory: 64Mi
+        webhook:
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi
+        certController:
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: external-secrets
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+      - CreateNamespace=true
