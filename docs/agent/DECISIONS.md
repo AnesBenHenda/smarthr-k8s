@@ -1,0 +1,54 @@
+# Incident agent: decisions
+
+Each entry: decision, source, reason. "Source" names who decided: **user**,
+**facts** (agent-integration.md or a live read-only check), **scope** (observability PRD
+Appendix A) or **proposed** (my choice, open for review).
+
+| ID | Decision | Source | Reason |
+|---|---|---|---|
+| D-01 | Dev only, namespace `incident-agent`, apps in `dev` | scope | Appendix A; no staging/prod values, canary or Elasticsearch |
+| D-02 | Trigger = poll Prometheus `/api/v1/alerts` every 30 s for firing `Smarthr*`; keep `POST /alert` | user, scope | Alertmanager stays off (observability PRD §6 option A) |
+| D-03 | No Qdrant: BM25 behind a `Retriever` interface; Qdrant only if retrieval tests fail and the user approves after a memory check | user | 8 GB laptop |
+| D-04 | No Langfuse: Prometheus metrics + JSONL trace per incident behind a `Tracer` interface | user | Langfuse v3 needs >1 GB of backing services |
+| D-05 | No embeddings, no extra in-cluster services, pod limit 256Mi | user | memory budget |
+| D-06 | Agent code lives in this repo under `incident-agent/` (not a separate repo as in the original PRD) | user (CLAUDE.md paths) | one repo, one branch |
+| D-07 | Phase numbering from CLAUDE.md, not the PRD's 1-4 / week milestones | user | |
+| D-08 | Report sinks: console + file. Slack and GitHub issue deferred | user (CLAUDE.md Phase 1) | no workspace/token needed; see Q-01 |
+| D-09 | Secrets in cluster via **ESO** from Vault, not Vault Agent injection | facts | Appendix A says Vault Agent, but dev already switched to ESO (`helm/smarthr/values-dev.yaml:95`, `monitoring/dev/eso/`) to save ~512Mi; CLAUDE.md says "secrets like existing charts" |
+| D-10 | Endpoints from agent-integration.md §1: Prometheus `monitoring-prometheus.monitoring.svc:9090`, Loki `loki.logging.svc:3100`, Jaeger `jaeger-collector.tracing.svc:16686` | facts | PRD names (`kube-prometheus-stack-prometheus`, `jaeger-query`) do not exist |
+| D-11 | Jaeger client uses `/api/v3` only | facts | legacy `/api/services` returns 404 (re-checked 2026-11-26) |
+| D-12 | `get_trace` returns "unknown" when no spans exist; never evidence | user, facts | services have no OTel SDK yet (`docs/otel-followups.md`); Jaeger lists only `jaeger` and the test service `smarthr-otel-test` |
+| D-13 | Scenario 2 alert = `SmarthrHighAuthFailureRate`, scenarios 3/4 = `SmarthrStatefulSetUnavailable` | facts | Appendix B says HighErrorRate / DeploymentUnavailable, but 401s are not 5xx and postgres/redis are StatefulSets |
+| D-14 | Log fields: level is `levelname`; Loki labels `namespace, app, pod, container` (+ `job`, `service_name` from Loki) | facts | live `/loki/api/v1/labels` |
+| D-15 | Dedup key `alertname + namespace + (pod or app)`; empty `app` falls back to `deployment`/`statefulset`/`service` | facts, proposed | workload alerts have no `pod` (agent-integration.md §3) |
+| D-16 | `POST /alert` accepts the Prometheus `/api/v1/alerts` alert shape (not the Alertmanager webhook envelope) | proposed | one parser for both paths; envelope `{"alerts":[...]}` also accepted |
+| D-17 | Python 3.12 (host has 3.12.3), `uv` for pinned deps, ruff run via `uv` | proposed | ruff is not installed globally; pytest is |
+| D-18 | Redaction also drops UUIDs and long numeric ids | proposed | SmartHR has employee/candidate ids instead of patient ids |
+| D-19 | Eval gate runs locally (`make eval`) on Ollama or the fake LLM; GitHub Actions wiring deferred | proposed | see Q-03 |
+| D-20 | Before Phase 4 the agent runs on the host against port-forwards; config takes base URLs | user (no live changes) | |
+
+## User answers to Phase 0 questions (2026-11-26)
+
+| ID | Decision | Source |
+|---|---|---|
+| D-21 | Report sinks: console + file, behind a `Sink` interface (closes Q-01) | user |
+| D-22 | Benchmark model `qwen3:4b` (text). Benchmarks run only with the kind cluster stopped, from recorded fixtures; development uses the fake LLM; `OLLAMA_KEEP_ALIVE=0` / `keep_alive: 0` on every request (closes Q-02) | user |
+| D-23 | Eval gate local only (`make eval`). A CI workflow for ruff, pytest and redaction tests (fake LLM) is added in Phase 4 (closes Q-03) | user |
+| D-24 | Log allow-list in config. Excluded by default: `smarthr-document`, `smarthr-employee`, `smarthr-recruitment`. `smarthr-auth` allowed with redaction (closes Q-04; replaces the PRD's "review employee/recruitment") | user |
+| D-25 | Vault: own path `secret/smarthr/agent`, policy `smarthr-agent-dev`, Kubernetes-auth role bound to SA `incident-agent`. Nothing is created before Phase 4, and only if OpenRouter is used (Ollama needs no secret) (closes Q-05; replaces the proposal in SEC-2). TODO(verify) in Phase 4: the role's bound namespace. Your answer says "in dev", but the agent's SA lives in namespace `incident-agent` | user |
+
+## Open questions
+
+| ID | Question | Default if no answer |
+|---|---|---|
+| Q-06 | Daily LLM request cap default? | 40/day for OpenRouter, unlimited for Ollama |
+
+## Risks found in Phase 0
+
+- **RAM:** an Ollama 4B model needs ~3 GB on the host. MemAvailable was 706-808 MB during
+  this phase. Mitigated by D-22 (benchmark only with the cluster stopped).
+- **Latency:** a CPU-only 4B model with up to 8 tool steps may miss the 120 s/90 s targets.
+  Measure it in the Phase 2 benchmark.
+- **Thin logs:** Loki `app` values currently seen are only `smarthr-auth` and
+  `smarthr-postgres`; `{namespace="dev", app="smarthr-auth"}` had no lines in the last hour
+  (idle cluster). Golden incidents must use recorded fixtures, not live logs.
