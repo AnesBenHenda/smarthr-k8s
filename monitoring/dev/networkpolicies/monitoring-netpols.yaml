@@ -339,7 +339,7 @@ spec:
 #               kubernetes.io/metadata.name: tracing
 #           podSelector:
 #             matchLabels:
-#               app.kubernetes.io/name: jaeger-collector
+#               app.kubernetes.io/name: jaeger  # pod label (chart 4.20.0); the Service is jaeger-collector
 #       ports:
 #         - port: 16686
 #           protocol: TCP

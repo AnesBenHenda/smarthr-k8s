@@ -43,7 +43,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: jaeger-collector
+      app.kubernetes.io/name: jaeger  # pod label (chart 4.20.0); the Service is jaeger-collector
   policyTypes:
     - Ingress
   ingress:
@@ -67,7 +67,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: jaeger-collector
+      app.kubernetes.io/name: jaeger  # pod label (chart 4.20.0); the Service is jaeger-collector
   policyTypes:
     - Ingress
   ingress:
@@ -105,7 +105,7 @@ spec:
 # spec:
 #   podSelector:
 #     matchLabels:
-#       app.kubernetes.io/name: jaeger-collector
+#       app.kubernetes.io/name: jaeger  # pod label (chart 4.20.0); the Service is jaeger-collector
 #   policyTypes:
 #     - Ingress
 #   ingress:
