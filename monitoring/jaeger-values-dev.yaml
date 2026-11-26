@@ -1,0 +1,49 @@
+# jaegertracing/jaeger 4.20.0 — All-in-one, in-memory, low-memory profile
+# Budget: 200Mi (within 1.2 GB observability target)
+# OTLP: gRPC 4317, HTTP 4318; Query UI: 16686
+
+fullnameOverride: jaeger-collector
+
+# Explicit in-memory config: sets max_traces=2000 and enables OTLP receiver.
+# Without userconfig the chart defaults to in-memory, but max_traces would be
+# unlimited. Providing userconfig also makes the config auditable.
+userconfig:
+  extensions:
+    jaeger_storage:
+      backends:
+        memstore:
+          memory:
+            max_traces: 2000
+    jaeger_query:
+      storage:
+        traces: memstore
+    healthcheckv2:
+      use_v2: true
+
+  service:
+    extensions: [jaeger_storage, jaeger_query, healthcheckv2]
+    pipelines:
+      traces:
+        receivers: [otlp]
+        exporters: [jaeger_storage_exporter]
+
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+        http:
+          endpoint: 0.0.0.0:4318
+
+  exporters:
+    jaeger_storage_exporter:
+      trace_storage: memstore
+
+jaeger:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 200Mi
