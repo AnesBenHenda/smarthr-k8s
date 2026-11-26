@@ -19,6 +19,10 @@ userconfig:
         traces: memstore
     healthcheckv2:
       use_v2: true
+      # Jaeger 2.23 refuses to start without a protocol; the chart's liveness/
+      # readiness probes call :13133/status.
+      http:
+        endpoint: 0.0.0.0:13133
 
   service:
     extensions: [jaeger_storage, jaeger_query, healthcheckv2]
