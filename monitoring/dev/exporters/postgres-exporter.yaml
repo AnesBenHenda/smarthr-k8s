@@ -1,0 +1,138 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: smarthr-postgres-exporter
+  namespace: dev
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: smarthr-postgres-exporter
+  template:
+    metadata:
+      labels:
+        app: smarthr-postgres-exporter
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534  # nobody
+        fsGroup: 65534
+      containers:
+        - name: postgres-exporter
+          # TODO(verify): pin to latest stable; check quay.io/prometheuscommunity/postgres-exporter
+          image: quay.io/prometheuscommunity/postgres-exporter:v0.15.0
+          ports:
+            - name: metrics
+              containerPort: 9187
+          env:
+            - name: DATA_SOURCE_URI
+              value: "smarthr-postgres:5432/smarthr_db?sslmode=disable"
+            - name: DATA_SOURCE_USER
+              value: "smarthr"
+            - name: DATA_SOURCE_PASS
+              valueFrom:
+                secretKeyRef:
+                  # Synced by ESO from Vault; created by monitoring/dev/eso/externalsecret.yaml
+                  name: smarthr-vault-secrets
+                  key: POSTGRES_PASSWORD
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: smarthr-postgres-exporter
+  namespace: dev
+  labels:
+    app: smarthr-postgres-exporter
+spec:
+  selector:
+    app: smarthr-postgres-exporter
+  ports:
+    - name: metrics
+      port: 9187
+      targetPort: 9187
+---
+# Allow exporter to query postgres
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: smarthr-allow-postgres-exporter-egress
+  namespace: dev
+spec:
+  podSelector:
+    matchLabels:
+      app: smarthr-postgres-exporter
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: smarthr-postgres
+      ports:
+        - port: 5432
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+---
+# Allow postgres to receive connections from the exporter
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: smarthr-allow-postgres-from-exporter
+  namespace: dev
+spec:
+  podSelector:
+    matchLabels:
+      app: smarthr-postgres
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: smarthr-postgres-exporter
+      ports:
+        - port: 5432
+          protocol: TCP
+---
+# Allow Prometheus (monitoring namespace) to scrape the exporter
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: smarthr-allow-monitoring-scrape-postgres-exporter
+  namespace: dev
+spec:
+  podSelector:
+    matchLabels:
+      app: smarthr-postgres-exporter
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              monitoring: "true"
+      ports:
+        - port: 9187
+          protocol: TCP

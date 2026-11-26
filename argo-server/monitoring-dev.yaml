@@ -13,11 +13,11 @@ spec:
         valueFiles:
           - $values/monitoring/values-dev.yaml
     - repoURL: https://github.com/AnesBenHenda/smarthr-k8s.git
-      targetRevision: main
+      targetRevision: feat/dev-observability  # TODO: revert to main before merge
       ref: values
   destination:
     server: https://kubernetes.default.svc
-    namespace: monitoring-dev
+    namespace: monitoring
   syncPolicy:
     automated:
       prune: true

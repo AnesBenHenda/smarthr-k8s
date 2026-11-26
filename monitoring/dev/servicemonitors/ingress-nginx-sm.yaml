@@ -1,0 +1,21 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: ingress-nginx
+  namespace: ingress-nginx
+  # Prometheus watches all namespaces (serviceMonitorSelectorNilUsesHelmValues: false)
+spec:
+  jobLabel: app.kubernetes.io/name
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ingress-nginx
+      app.kubernetes.io/instance: ingress-nginx
+  namespaceSelector:
+    matchNames:
+      - ingress-nginx
+  endpoints:
+    # TODO(verify): confirm port name on the ingress-nginx controller Service.
+    # Run: kubectl get svc -n ingress-nginx -o jsonpath='{.items[*].spec.ports[*].name}'
+    - port: metrics
+      path: /metrics
+      interval: 30s

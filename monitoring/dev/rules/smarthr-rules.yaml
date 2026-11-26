@@ -1,0 +1,244 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: smarthr-rules
+  namespace: monitoring
+  labels:
+    app: smarthr
+    # No "release:" label needed — ruleSelectorNilUsesHelmValues: false
+spec:
+  groups:
+
+    # ------------------------------------------------------------------ #
+    # Pod-level signals (kube-state-metrics + cAdvisor)                   #
+    # Join with kube_pod_labels to carry the `app` label into alerts.     #
+    # TODO(verify): confirm kube_pod_labels exposes label_app after       #
+    # adding --metric-labels-allowlist=pods=[app,...] to kube-state-metrics#
+    # ------------------------------------------------------------------ #
+    - name: smarthr.pods
+      interval: 30s
+      rules:
+
+        - alert: SmarthrPodRestartingTooOften
+          expr: |
+            (
+              increase(kube_pod_container_status_restarts_total{namespace="dev"}[10m]) > 2
+            ) * on(namespace, pod) group_left(label_app)
+            kube_pod_labels{namespace="dev"}
+          for: 1m
+          labels:
+            severity: warning
+            namespace: dev
+            app: '{{ $labels.label_app }}'
+            pod: '{{ $labels.pod }}'
+          annotations:
+            summary: 'Pod {{ $labels.pod }} is restarting too often'
+            description: >-
+              Container {{ $labels.container }} in pod {{ $labels.pod }}
+              (app: {{ $labels.label_app }}) has restarted {{ $value | humanize }} times
+              in the last 10 minutes. Likely a crash loop or OOM.
+
+        - alert: SmarthrPodOOMKilled
+          expr: |
+            (
+              kube_pod_container_status_last_terminated_reason{namespace="dev", reason="OOMKilled"} == 1
+            ) * on(namespace, pod) group_left(label_app)
+            kube_pod_labels{namespace="dev"}
+          for: 1m
+          labels:
+            severity: critical
+            namespace: dev
+            app: '{{ $labels.label_app }}'
+            pod: '{{ $labels.pod }}'
+          annotations:
+            summary: 'Pod {{ $labels.pod }} was OOMKilled'
+            description: >-
+              Container {{ $labels.container }} in pod {{ $labels.pod }}
+              (app: {{ $labels.label_app }}) was terminated by the OOM killer.
+              Consider raising the memory limit.
+
+        - alert: SmarthrPodNotReady
+          expr: |
+            (
+              kube_pod_status_ready{namespace="dev", condition="false"} == 1
+            ) * on(namespace, pod) group_left(label_app)
+            kube_pod_labels{namespace="dev"}
+          # PRD spec: for 2m (longer than the default 1m to reduce readiness-probe flaps)
+          for: 2m
+          labels:
+            severity: warning
+            namespace: dev
+            app: '{{ $labels.label_app }}'
+            pod: '{{ $labels.pod }}'
+          annotations:
+            summary: 'Pod {{ $labels.pod }} is not ready'
+            description: >-
+              Pod {{ $labels.pod }} (app: {{ $labels.label_app }}) has been
+              in a non-ready state for more than 2 minutes.
+              Check readiness probe configuration and application logs.
+
+        - alert: SmarthrImagePullBackOff
+          expr: |
+            (
+              kube_pod_container_status_waiting_reason{
+                namespace="dev",
+                reason=~"ImagePullBackOff|ErrImagePull"
+              } == 1
+            ) * on(namespace, pod) group_left(label_app)
+            kube_pod_labels{namespace="dev"}
+          for: 1m
+          labels:
+            severity: warning
+            namespace: dev
+            app: '{{ $labels.label_app }}'
+            pod: '{{ $labels.pod }}'
+          annotations:
+            summary: 'Pod {{ $labels.pod }} cannot pull its image'
+            description: >-
+              Container {{ $labels.container }} in pod {{ $labels.pod }}
+              (app: {{ $labels.label_app }}) is waiting with reason {{ $labels.reason }}.
+              Verify the image tag and registry credentials.
+
+        - alert: SmarthrCPUThrottling
+          expr: |
+            # TODO(verify): cAdvisor labels — confirm `namespace` and `container` labels exist
+            # and that kube_pod_labels join works for cAdvisor series.
+            (
+              rate(container_cpu_cfs_throttled_periods_total{namespace="dev", container!=""}[5m])
+              /
+              rate(container_cpu_cfs_periods_total{namespace="dev", container!=""}[5m])
+            ) * on(namespace, pod) group_left(label_app)
+            kube_pod_labels{namespace="dev"}
+            > 0.5
+          for: 1m
+          labels:
+            severity: warning
+            namespace: dev
+            app: '{{ $labels.label_app }}'
+            pod: '{{ $labels.pod }}'
+          annotations:
+            summary: 'Container {{ $labels.container }} in {{ $labels.pod }} is CPU-throttled'
+            description: >-
+              {{ $value | humanizePercentage }} of CPU scheduling periods for container
+              {{ $labels.container }} (app: {{ $labels.label_app }}) are throttled.
+              Consider raising the CPU limit.
+
+    # ------------------------------------------------------------------ #
+    # Deployment / StatefulSet availability                                #
+    # Postgres and redis run as StatefulSets in dev; services as Deployments.
+    # ------------------------------------------------------------------ #
+    - name: smarthr.workloads
+      interval: 30s
+      rules:
+
+        - alert: SmarthrDeploymentUnavailable
+          expr: |
+            kube_deployment_status_replicas_available{namespace="dev"} == 0
+          for: 1m
+          labels:
+            severity: critical
+            namespace: dev
+            # `deployment` label carries the full name, e.g. smarthr-auth
+            app: '{{ $labels.deployment }}'
+          annotations:
+            summary: 'Deployment {{ $labels.deployment }} has no available replicas'
+            description: >-
+              All replicas of deployment {{ $labels.deployment }} in namespace
+              {{ $labels.namespace }} are unavailable.
+              Check pod events (`kubectl get events -n dev`) and application logs.
+
+        # Covers postgres and redis which run as StatefulSets in dev.
+        # TODO(verify): metric name — may be kube_statefulset_status_replicas_ready
+        # or kube_statefulset_replicas depending on kube-state-metrics version.
+        - alert: SmarthrStatefulSetUnavailable
+          expr: |
+            kube_statefulset_status_replicas_ready{namespace="dev"} == 0
+          for: 1m
+          labels:
+            severity: critical
+            namespace: dev
+            app: '{{ $labels.statefulset }}'
+          annotations:
+            summary: 'StatefulSet {{ $labels.statefulset }} has no ready replicas'
+            description: >-
+              All replicas of StatefulSet {{ $labels.statefulset }} in namespace
+              {{ $labels.namespace }} are not ready.
+              This likely means postgres or redis is down — all services that depend
+              on it will begin failing.
+
+    # ------------------------------------------------------------------ #
+    # Ingress-nginx (request rate and latency)                            #
+    # TODO(verify): metric and label names vary between ingress-nginx     #
+    # chart versions. Confirm after first Prometheus scrape:              #
+    #   {namespace="ingress-nginx"} in Prometheus targets view           #
+    # ------------------------------------------------------------------ #
+    - name: smarthr.ingress
+      interval: 30s
+      rules:
+
+        - alert: SmarthrHighErrorRate
+          expr: |
+            # `namespace` in nginx metrics = ingress object namespace (dev for SmartHR).
+            # `service` label format may be "namespace/name/port" — strip if needed.
+            # TODO(verify): label names and namespace filter against live cluster metrics.
+            sum by (service, namespace) (
+              rate(nginx_ingress_controller_requests{namespace="dev", status=~"5.."}[5m])
+            )
+            /
+            sum by (service, namespace) (
+              rate(nginx_ingress_controller_requests{namespace="dev"}[5m])
+            ) > 0.05
+          for: 1m
+          labels:
+            severity: warning
+            namespace: dev
+            app: '{{ $labels.service }}'
+          annotations:
+            summary: 'High 5xx error rate on {{ $labels.service }}'
+            description: >-
+              {{ $value | humanizePercentage }} of requests to {{ $labels.service }}
+              are returning 5xx errors over the last 5 minutes.
+              Check application logs and upstream health.
+
+        # A wrong JWT_SECRET returns 401, which SmarthrHighErrorRate (5xx only) misses.
+        # 20 % threshold: some 401s are normal (expired tokens, failed logins).
+        - alert: SmarthrHighAuthFailureRate
+          expr: |
+            sum by (service, namespace) (
+              rate(nginx_ingress_controller_requests{namespace="dev", status=~"401|403"}[5m])
+            )
+            /
+            sum by (service, namespace) (
+              rate(nginx_ingress_controller_requests{namespace="dev"}[5m])
+            ) > 0.2
+          for: 1m
+          labels:
+            severity: warning
+            namespace: dev
+            app: '{{ $labels.service }}'
+          annotations:
+            summary: 'High 401/403 rate on {{ $labels.service }}'
+            description: >-
+              {{ $value | humanizePercentage }} of requests to {{ $labels.service }}
+              are rejected with 401/403 over the last 5 minutes.
+              Check JWT secret consistency across services and auth-service logs.
+
+        - alert: SmarthrHighLatency
+          expr: |
+            # TODO(verify): confirm histogram metric name and 2.0 s threshold.
+            histogram_quantile(0.95,
+              sum by (le, service, namespace) (
+                rate(nginx_ingress_controller_request_duration_seconds_bucket{namespace="dev"}[5m])
+              )
+            ) > 2.0
+          for: 1m
+          labels:
+            severity: warning
+            namespace: dev
+            app: '{{ $labels.service }}'
+          annotations:
+            summary: 'High p95 latency on {{ $labels.service }}'
+            description: >-
+              p95 request latency for {{ $labels.service }} is
+              {{ $value | humanizeDuration }} (threshold: 2 s).
+              Investigate CPU throttling, slow DB queries, or under-provisioned replicas.

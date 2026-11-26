@@ -1,5 +1,6 @@
 # kube-prometheus-stack values — dev
-# Small footprint, short retention, Alertmanager disabled to save resources.
+# Low-memory profile: 8 GB host, single kind cluster alongside SmartHR and host-side Ollama.
+# Prometheus ≤ 400 Mi, Grafana ≤ 128 Mi, Alertmanager disabled.
 
 fullnameOverride: monitoring
 
@@ -14,17 +15,53 @@ grafana:
   persistence:
     enabled: true
     size: 2Gi
-  # Do NOT set adminPassword here — pass it at install/sync time
-  # (--set grafana.adminPassword=... or via Vault/existing secret) so it's
-  # never committed. See README "Secrets" section for the same pattern used
-  # by the app's own DB/JWT secrets.
   resources:
     requests:
-      cpu: 100m
-      memory: 128Mi
+      cpu: 50m
+      memory: 64Mi
     limits:
       cpu: 250m
-      memory: 256Mi
+      memory: 128Mi   # reduced from 256 Mi (low-memory profile)
+  # Admin password must NOT be set here.
+  # TODO(verify): Create an ExternalSecret in the monitoring namespace that provisions
+  # a grafana-admin Secret from Vault, then uncomment the block below.
+  # admin:
+  #   existingSecret: grafana-admin
+  #   userKey: admin-user
+  #   passwordKey: admin-password
+
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      # Watch the monitoring namespace only (dashboards ConfigMaps live there).
+      searchNamespace: monitoring
+      provider:
+        allowUiUpdates: false   # prevent in-UI edits from being silently lost
+
+  # Datasources provisioned from Git — Prometheus (default), Loki, Jaeger.
+  # TODO(verify): UIDs must match what Grafana assigns on first startup; adjust
+  # the Loki derived-field datasourceUid if Grafana assigns a different UID to Jaeger.
+  additionalDataSources:
+    - name: Loki
+      type: loki
+      uid: loki
+      url: http://loki.logging.svc:3100
+      access: proxy
+      isDefault: false
+      jsonData:
+        derivedFields:
+          - datasourceUid: jaeger
+            matcherRegex: '"trace_id":"(\w+)"'
+            name: TraceID
+            url: '${__value.raw}'
+    - name: Jaeger
+      type: jaeger
+      uid: jaeger
+      url: http://jaeger-collector.tracing.svc:16686
+      access: proxy
+      isDefault: false
 
 prometheus:
   ingress:
@@ -35,24 +72,25 @@ prometheus:
     paths:
       - /
   prometheusSpec:
-    retention: 7d
+    scrapeInterval: 30s
+    retention: 2d           # reduced from 7d (low-memory profile)
     resources:
       requests:
-        cpu: 250m
-        memory: 512Mi
+        cpu: 150m
+        memory: 200Mi
       limits:
         cpu: 500m
-        memory: 1Gi
+        memory: 400Mi       # reduced from 1 Gi (low-memory profile)
     storageSpec:
       volumeClaimTemplate:
         spec:
           accessModes: ["ReadWriteOnce"]
           resources:
             requests:
-              storage: 10Gi
-    # Only scrape ServiceMonitors created for smarthr, not every CRD in the cluster
+              storage: 5Gi  # reduced from 10 Gi
     serviceMonitorSelectorNilUsesHelmValues: false
     podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false  # pick up PrometheusRules from all namespaces
 
 alertmanager:
   enabled: false
@@ -60,13 +98,30 @@ alertmanager:
 kubeStateMetrics:
   enabled: true
 
+# Expose the `app` pod label so it appears as label_app in kube_pod_labels.
+# Required for alert rules that join pod metrics to identify the service.
+# TODO(verify): flag syntax for the kube-state-metrics version bundled in chart 65.5.1
+kube-state-metrics:
+  extraArgs:
+    - --metric-labels-allowlist=pods=[app,app.kubernetes.io/name]
+
 nodeExporter:
-  enabled: true
+  enabled: false  # disabled: low-memory profile (saves ~100 Mi)
+
+# Disable control-plane scrapes that give false positives on kind
+kubeControllerManager:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
 
 defaultRules:
   create: true
   rules:
-    # Keep noisy etcd/kubeScheduler rules off in a kind/dev cluster where
-    # those components often aren't reachable the same way as managed clusters
     etcd: false
     kubeScheduler: false
+    kubeControllerManager: false  # false positives on kind
+    kubeProxy: false              # false positives on kind

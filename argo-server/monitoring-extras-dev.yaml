@@ -1,0 +1,28 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring-extras-dev
+  namespace: argocd
+  annotations:
+    # Wave 2: after kube-prometheus-stack (0), Loki/Jaeger (1), and ESO CRDs (-1) are ready.
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: default
+  sources:
+    - repoURL: https://github.com/AnesBenHenda/smarthr-k8s.git
+      targetRevision: feat/dev-observability  # TODO: revert to main before merge
+      path: monitoring/dev
+      directory:
+        recurse: true
+  destination:
+    server: https://kubernetes.default.svc
+    # Default namespace for manifests that don't specify one.
+    # Each manifest in monitoring/dev/ declares its own namespace explicitly.
+    namespace: dev
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+      - CreateNamespace=true

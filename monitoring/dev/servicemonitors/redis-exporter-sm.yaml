@@ -1,0 +1,16 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: redis-exporter
+  namespace: dev
+spec:
+  selector:
+    matchLabels:
+      app: smarthr-redis-exporter
+  namespaceSelector:
+    matchNames:
+      - dev
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s

@@ -1,0 +1,130 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: smarthr-redis-exporter
+  namespace: dev
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: smarthr-redis-exporter
+  template:
+    metadata:
+      labels:
+        app: smarthr-redis-exporter
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        fsGroup: 65534
+      containers:
+        - name: redis-exporter
+          # TODO(verify): pin to latest stable; check oliver006/redis_exporter on Docker Hub
+          image: oliver006/redis_exporter:v1.62.0
+          ports:
+            - name: metrics
+              containerPort: 9121
+          env:
+            - name: REDIS_ADDR
+              value: "redis://smarthr-redis:6379"
+          resources:
+            requests:
+              cpu: 25m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: smarthr-redis-exporter
+  namespace: dev
+  labels:
+    app: smarthr-redis-exporter
+spec:
+  selector:
+    app: smarthr-redis-exporter
+  ports:
+    - name: metrics
+      port: 9121
+      targetPort: 9121
+---
+# Allow exporter to reach redis
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: smarthr-allow-redis-exporter-egress
+  namespace: dev
+spec:
+  podSelector:
+    matchLabels:
+      app: smarthr-redis-exporter
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: smarthr-redis
+      ports:
+        - port: 6379
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+---
+# Allow redis to receive from the exporter
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: smarthr-allow-redis-from-exporter
+  namespace: dev
+spec:
+  podSelector:
+    matchLabels:
+      app: smarthr-redis
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: smarthr-redis-exporter
+      ports:
+        - port: 6379
+          protocol: TCP
+---
+# Allow Prometheus to scrape the exporter
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: smarthr-allow-monitoring-scrape-redis-exporter
+  namespace: dev
+spec:
+  podSelector:
+    matchLabels:
+      app: smarthr-redis-exporter
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              monitoring: "true"
+      ports:
+        - port: 9121
+          protocol: TCP

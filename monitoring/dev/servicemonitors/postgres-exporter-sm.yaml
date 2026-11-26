@@ -1,0 +1,16 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: postgres-exporter
+  namespace: dev
+spec:
+  selector:
+    matchLabels:
+      app: smarthr-postgres-exporter
+  namespaceSelector:
+    matchNames:
+      - dev
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
