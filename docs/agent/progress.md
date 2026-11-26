@@ -171,4 +171,14 @@ No cluster access in Phase 3.
 - Down: kube-state-metrics, kubelet + cAdvisor (both nodes), API server, Grafana, prometheus-operator (`context deadline exceeded`). Up: everything with an explicit egress rule (dev, ingress-nginx, CoreDNS, incident-agent).
 - Cause: `monitoring` is default-deny and Prometheus had no egress to pods in its own namespace or to the node IPs. KSM was last up ~4 h before the check; the earlier "18/18 up" most likely rode on keep-alive connections opened before the policies. Not caused by Phase 4 (KSM down > 1 h before the deploy).
 - Impact: no `kube_pod_*` / `container_*` series, so SmarthrPodRestartingTooOften, PodOOMKilled, PodNotReady, ImagePullBackOff, Deployment/StatefulSetUnavailable and CPUThrottling cannot fire.
-- Fix (committed locally, **not pushed**): `monitoring-prometheus-scrape-internal` (egress to monitoring pods 8080/3000/10250 and 172.19.0.0/16 on 6443/10250) + `monitoring-allow-prometheus-scrape-internal` (ingress 3000/10250 from Prometheus). Server-side dry run ✅. Note: kubelet/cAdvisor series add Prometheus memory; watch it against the 400Mi limit after the push.
+- Fix (commit fa1f274, pushed 2026-11-27): `monitoring-prometheus-scrape-internal` (egress to monitoring pods 8080/3000/10250 and 172.19.0.0/16 on 6443/10250) + `monitoring-allow-prometheus-scrape-internal` (ingress 3000/10250 from Prometheus). Server-side dry run ✅. Note: kubelet/cAdvisor series add Prometheus memory; watch it against the 400Mi limit after the push.
+
+### After the fix (2026-11-27)
+| Check | Result |
+|---|---|
+| Scrape targets | ✅ 19/19 up (apiserver, kubelet x2 incl. cAdvisor + probes, kube-state-metrics, Grafana, operator back) |
+| Series | ✅ `kube_pod_status_ready{dev}` 12, `kube_pod_labels{dev}` 12, `container_cpu_cfs_periods_total{dev}` 22, `kube_statefulset_status_replicas_ready{dev}` 2 |
+| Rule join `* on(namespace,pod) group_left(label_app) kube_pod_labels` | ✅ 12 rows with `label_app`; the seed Job pod has an empty `app` (known) |
+| Smarthr rules | ✅ 10 loaded, all health ok; none firing (cluster healthy) |
+| Prometheus memory | 260Mi before → 289Mi after (limit 400Mi), 57k head series. Watch it for a day; drop the cAdvisor/probes endpoints if it nears the limit |
+| ArgoCD | ✅ all dev apps Synced/Healthy except `monitoring-extras-dev` (old ExternalSecret diff only) |
