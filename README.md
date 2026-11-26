@@ -249,10 +249,10 @@ kubectl scale deploy -n monitoring monitoring-grafana --replicas=1
 rate(kube_pod_container_status_restarts_total{namespace="dev"}[5m]) > 0
 
 # 5xx error rate by service
-sum by (service) (rate(nginx_ingress_controller_requests{exported_namespace="dev",status=~"5.."}[5m]))
+sum by (service) (rate(nginx_ingress_controller_requests{namespace="dev",status=~"5.."}[5m]))
 
 # p95 latency across all dev services
-histogram_quantile(0.95, sum by (le) (rate(nginx_ingress_controller_request_duration_seconds_bucket{exported_namespace="dev"}[5m])))
+histogram_quantile(0.95, sum by (le) (rate(nginx_ingress_controller_request_duration_seconds_bucket{namespace="dev"}[5m])))
 
 # OOMKilled pods
 kube_pod_container_status_last_terminated_reason{namespace="dev",reason="OOMKilled"}

@@ -106,7 +106,7 @@ data:
           "datasource": {"type": "prometheus", "uid": "prometheus"},
           "targets": [
             {
-              "expr": "histogram_quantile(0.95, sum by (le) (rate(nginx_ingress_controller_request_duration_seconds_bucket{exported_namespace=\"dev\"}[5m]))) or vector(0)",
+              "expr": "histogram_quantile(0.95, sum by (le) (rate(nginx_ingress_controller_request_duration_seconds_bucket{namespace=\"dev\"}[5m]))) or vector(0)",
               "legendFormat": "p95"
             }
           ],
@@ -169,7 +169,7 @@ data:
           "datasource": {"type": "prometheus", "uid": "prometheus"},
           "targets": [
             {
-              "expr": "sum by (service) (rate(nginx_ingress_controller_requests{exported_namespace=\"dev\",status=~\"5..\"}[5m]))",
+              "expr": "sum by (service) (rate(nginx_ingress_controller_requests{namespace=\"dev\",status=~\"5..\"}[5m]))",
               "legendFormat": "{{service}}"
             }
           ],
@@ -186,7 +186,7 @@ data:
           "datasource": {"type": "prometheus", "uid": "prometheus"},
           "targets": [
             {
-              "expr": "histogram_quantile(0.95, sum by (le, service) (rate(nginx_ingress_controller_request_duration_seconds_bucket{exported_namespace=\"dev\"}[5m])))",
+              "expr": "histogram_quantile(0.95, sum by (le, service) (rate(nginx_ingress_controller_request_duration_seconds_bucket{namespace=\"dev\"}[5m])))",
               "legendFormat": "{{service}}"
             }
           ],

@@ -17,4 +17,9 @@ spec:
     # Port from Service ingress-nginx-controller-metrics (ingress-nginx-metrics-svc.yaml).
     - port: metrics
       path: /metrics
+      # Keep nginx's own `namespace` (ingress namespace, e.g. dev) and `service`
+      # (backend Service, e.g. smarthr-auth) labels. Without this Prometheus renames
+      # them to exported_namespace/exported_service and the smarthr.ingress rules
+      # (namespace="dev", by service) never match (verified on kind 2026-11-26).
+      honorLabels: true
       interval: 30s
