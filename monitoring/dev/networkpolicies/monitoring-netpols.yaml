@@ -269,6 +269,64 @@ spec:
           protocol: TCP
 
 ---
+# Prometheus: scrape targets inside monitoring (kube-state-metrics 8080, Grafana 3000,
+# operator 10250) and on the kind nodes (API server 6443, kubelet + cAdvisor 10250).
+# Without this only keep-alive connections opened before the default-deny worked; once
+# they reset, kube-state-metrics and cAdvisor went down and every kube_pod_* / container_*
+# Smarthr alert went silent (found 2026-11-27, docs/agent/progress.md).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: monitoring-prometheus-scrape-internal
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector: {}
+      ports:
+        - port: 8080   # kube-state-metrics
+          protocol: TCP
+        - port: 3000   # grafana
+          protocol: TCP
+        - port: 10250  # prometheus-operator (https)
+          protocol: TCP
+    - to:
+        - ipBlock:
+            cidr: 172.19.0.0/16   # kind node network (same range as the API egress rules)
+      ports:
+        - port: 6443   # API server
+          protocol: TCP
+        - port: 10250  # kubelet, cAdvisor
+          protocol: TCP
+
+---
+# Ingress side of the in-namespace scrape (Grafana and the operator; KSM has its own rule).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: monitoring-allow-prometheus-scrape-internal
+  namespace: monitoring
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - port: 3000
+          protocol: TCP
+        - port: 10250
+          protocol: TCP
+
+---
 # Prometheus: egress to scrape the agent's /metrics (ServiceMonitor in helm/incident-agent)
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

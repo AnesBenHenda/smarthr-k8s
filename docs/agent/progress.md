@@ -136,7 +136,7 @@ No cluster access in Phase 3.
 - [x] `monitoring/dev/networkpolicies/`: incident-agent placeholders activated (Prometheus 9090, Loki 3100, Jaeger 16686/16685) + Prometheus scrape egress to the agent on 8000
 - [x] `.github/workflows/incident-agent.yml`: ruff, pytest (redaction + read-only tests), fake-LLM eval, helm lint/template (D-23)
 - [x] README "AI Incident Agent (dev)" section, `helm/SECURITY.md`, `agent-integration.md` §7
-- [ ] **Deploy**: needs `git push origin feat/incident-agent` (your approval) and then `kubectl apply -n argocd -f argo-server/agent-dev.yaml -f argo-server/monitoring-extras-dev.yaml`
+- [x] Deployed: pushed `feat/incident-agent` (approved), `kubectl apply -n argocd -f argo-server/agent-dev.yaml -f argo-server/monitoring-extras-dev.yaml`
 
 ### Checks
 | Check | Result |
@@ -154,7 +154,21 @@ No cluster access in Phase 3.
 - `kind load docker-image incident-agent:d48b547` into the two running nodes of kind cluster `smarthr` (context `kind-smarthr`).
 
 ### TODO(verify) after deploy
-- Pod starts with the read-only rootfs and reaches Prometheus, Loki, Jaeger, the API (6443) through the NetworkPolicies
-- `kubectl auth can-i` matrix for SA `incident-agent` (list pods yes; delete pods, get secrets no)
-- Prometheus target `incident-agent` up
 - `astral-sh/setup-uv@v6` action tag (CI not run yet)
+
+### Deploy verification (2026-11-27, context kind-smarthr)
+| Check | Result |
+|---|---|
+| `incident-agent-dev` | ✅ Synced / Healthy; pod Running 1/1, 0 restarts, 72 MiB, uid 1000, root fs read-only |
+| `monitoring-extras-dev` | ✅ synced at `feat/incident-agent`; 4 incident-agent NetworkPolicies created. Still OutOfSync only on the old `ExternalSecret/dev/smarthr-vault-secrets` diff (pre-existing) |
+| Poller | ✅ `GET /api/v1/alerts` 200 every 30 s |
+| Tools from inside the pod (agent's own clients) | ✅ Prometheus, Loki, Jaeger `/api/v3`, Kubernetes API (pods/events in `dev`); employee logs refused by allow-list; postmortem search works |
+| RBAC (`kubectl auth can-i --as` SA) | ✅ list pods / pods/log / events in dev: yes. delete pods, create pods, patch deployments, get secrets in dev, pods in kube-system / incident-agent: no. API returns 403 for secrets and other namespaces |
+| Prometheus target `incident-agent` | ✅ up |
+| `POST /alert` via `kubectl port-forward` | ✅ works through the default-deny ingress; report `llm_unavailable` (provider none), metrics counted |
+
+### Found during verification: Prometheus could not scrape in-namespace and node targets
+- Down: kube-state-metrics, kubelet + cAdvisor (both nodes), API server, Grafana, prometheus-operator (`context deadline exceeded`). Up: everything with an explicit egress rule (dev, ingress-nginx, CoreDNS, incident-agent).
+- Cause: `monitoring` is default-deny and Prometheus had no egress to pods in its own namespace or to the node IPs. KSM was last up ~4 h before the check; the earlier "18/18 up" most likely rode on keep-alive connections opened before the policies. Not caused by Phase 4 (KSM down > 1 h before the deploy).
+- Impact: no `kube_pod_*` / `container_*` series, so SmarthrPodRestartingTooOften, PodOOMKilled, PodNotReady, ImagePullBackOff, Deployment/StatefulSetUnavailable and CPUThrottling cannot fire.
+- Fix (committed locally, **not pushed**): `monitoring-prometheus-scrape-internal` (egress to monitoring pods 8080/3000/10250 and 172.19.0.0/16 on 6443/10250) + `monitoring-allow-prometheus-scrape-internal` (ingress 3000/10250 from Prometheus). Server-side dry run ✅. Note: kubelet/cAdvisor series add Prometheus memory; watch it against the 400Mi limit after the push.
