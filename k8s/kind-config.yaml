@@ -1,5 +1,7 @@
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
+# Single node: the low-memory profile (8 GB laptop) allows no worker nodes.
+name: smarthr-dev
 
 nodes:
 - role: control-plane
@@ -16,7 +18,3 @@ nodes:
   - containerPort: 443
     hostPort: 443
     protocol: TCP
-
-- role: worker
-
-- role: worker
