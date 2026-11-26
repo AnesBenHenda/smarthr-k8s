@@ -1,0 +1,334 @@
+---
+# Default deny all ingress/egress in the monitoring namespace.
+# Explicit allows follow for each required flow.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: monitoring-default-deny
+  namespace: monitoring
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+
+---
+# DNS egress for all pods in monitoring
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: monitoring-allow-dns
+  namespace: monitoring
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+
+---
+# Allow ingress-nginx to reach Grafana UI (port 3000)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: monitoring-allow-ingress-to-grafana
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ingress-nginx
+      ports:
+        - port: 3000
+          protocol: TCP
+
+---
+# Allow ingress-nginx to reach Prometheus UI (port 9090)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: monitoring-allow-ingress-to-prometheus
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ingress-nginx
+      ports:
+        - port: 9090
+          protocol: TCP
+
+---
+# Prometheus: egress to dev namespace to scrape app services and exporters
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: monitoring-prometheus-scrape-dev
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: dev
+      ports:
+        - port: 5000   # app services
+          protocol: TCP
+        - port: 9187   # postgres-exporter
+          protocol: TCP
+        - port: 9121   # redis-exporter
+          protocol: TCP
+
+---
+# Prometheus: egress to ingress-nginx namespace to scrape ingress metrics
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: monitoring-prometheus-scrape-ingress
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - port: 10254  # ingress-nginx metrics
+          protocol: TCP
+        # TODO(verify): confirm port name from: kubectl get svc -n ingress-nginx -o yaml
+
+---
+# Grafana: egress to Prometheus (in-namespace), Loki, and Jaeger
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: monitoring-grafana-datasource-egress
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - port: 9090
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: logging
+      ports:
+        - port: 3100   # Loki HTTP API
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tracing
+      ports:
+        - port: 16686  # Jaeger query UI / HTTP API
+          protocol: TCP
+        - port: 16685  # Jaeger gRPC query
+          protocol: TCP
+
+---
+# Allow Prometheus to scrape kube-state-metrics (same namespace, internal)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: monitoring-allow-kube-state-metrics
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kube-state-metrics
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - port: 8080
+          protocol: TCP
+        - port: 8081
+          protocol: TCP
+
+---
+# Allow Grafana sidecar to reach Kubernetes API for ConfigMap watch (dashboard/datasource sidecar)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: monitoring-grafana-sidecar-k8s-api
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: default
+      ports:
+        - port: 443
+          protocol: TCP
+
+# ---------------------------------------------------------------------------
+# Placeholder for future incident-agent namespace
+# ---------------------------------------------------------------------------
+# When the incident-agent namespace is ready, add:
+#
+# ---
+# apiVersion: networking.k8s.io/v1
+# kind: NetworkPolicy
+# metadata:
+#   name: monitoring-allow-incident-agent-prometheus
+#   namespace: monitoring
+# spec:
+#   podSelector:
+#     matchLabels:
+#       app.kubernetes.io/name: prometheus
+#   policyTypes:
+#     - Ingress
+#   ingress:
+#     - from:
+#         - namespaceSelector:
+#             matchLabels:
+#               kubernetes.io/metadata.name: incident-agent
+#       ports:
+#         - port: 9090
+#           protocol: TCP
+
+# ---------------------------------------------------------------------------
+# Placeholder: egress for the future incident-agent namespace
+# ---------------------------------------------------------------------------
+# The agent's own namespace should be default-deny with these egress allows.
+# Do not enable until the incident-agent namespace and Ollama setup exist.
+#
+# Ollama runs on the host, outside the cluster. From the kind node it is
+# reachable at the docker "kind" network gateway:
+#   docker network inspect kind  ->  IPv4 subnet 172.19.0.0/16, gateway 172.19.0.1
+# (checked 2026-11-26; the subnet can change if the docker "kind" network is
+# recreated, so re-check before enabling).
+# Ollama listens on 127.0.0.1:11434 by default. It must listen on all
+# interfaces to be reachable from pods: set OLLAMA_HOST=0.0.0.0:11434 on the
+# host (e.g. systemd override for ollama.service) and restart Ollama.
+# The Kubernetes API endpoint IP: kubectl get endpoints kubernetes -n default
+#
+# ---
+# apiVersion: networking.k8s.io/v1
+# kind: NetworkPolicy
+# metadata:
+#   name: incident-agent-egress
+#   namespace: incident-agent
+# spec:
+#   podSelector: {}
+#   policyTypes:
+#     - Egress
+#   egress:
+#     # DNS
+#     - to:
+#         - namespaceSelector:
+#             matchLabels:
+#               kubernetes.io/metadata.name: kube-system
+#           podSelector:
+#             matchLabels:
+#               k8s-app: kube-dns
+#       ports:
+#         - port: 53
+#           protocol: UDP
+#         - port: 53
+#           protocol: TCP
+#     # Prometheus
+#     - to:
+#         - namespaceSelector:
+#             matchLabels:
+#               kubernetes.io/metadata.name: monitoring
+#           podSelector:
+#             matchLabels:
+#               app.kubernetes.io/name: prometheus
+#       ports:
+#         - port: 9090
+#           protocol: TCP
+#     # Loki
+#     - to:
+#         - namespaceSelector:
+#             matchLabels:
+#               kubernetes.io/metadata.name: logging
+#           podSelector:
+#             matchLabels:
+#               app.kubernetes.io/name: loki
+#       ports:
+#         - port: 3100
+#           protocol: TCP
+#     # Jaeger query (HTTP + gRPC)
+#     - to:
+#         - namespaceSelector:
+#             matchLabels:
+#               kubernetes.io/metadata.name: tracing
+#           podSelector:
+#             matchLabels:
+#               app.kubernetes.io/name: jaeger-collector
+#       ports:
+#         - port: 16686
+#           protocol: TCP
+#         - port: 16685
+#           protocol: TCP
+#     # Kubernetes API (NetworkPolicy sees the endpoint IP after DNAT)
+#     - to:
+#         - ipBlock:
+#             cidr: <API_SERVER_ENDPOINT_IP>/32   # TODO: kubectl get endpoints kubernetes -n default
+#       ports:
+#         - port: 6443
+#           protocol: TCP
+#     # Ollama on the host via the kind network gateway
+#     - to:
+#         - ipBlock:
+#             cidr: 172.19.0.1/32
+#       ports:
+#         - port: 11434
+#           protocol: TCP

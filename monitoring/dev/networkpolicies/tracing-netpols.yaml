@@ -1,0 +1,121 @@
+---
+# Default deny all ingress/egress in the tracing namespace.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tracing-default-deny
+  namespace: tracing
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+
+---
+# DNS egress for all pods in tracing
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tracing-allow-dns
+  namespace: tracing
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+
+---
+# Jaeger: ingress for OTLP from dev namespace (gRPC 4317 and HTTP 4318)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tracing-jaeger-otlp-ingress
+  namespace: tracing
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: jaeger-collector
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: dev
+      ports:
+        - port: 4317
+          protocol: TCP
+        - port: 4318
+          protocol: TCP
+
+---
+# Jaeger: ingress for query UI from Grafana (monitoring namespace) and ingress-nginx
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tracing-jaeger-query-ingress
+  namespace: tracing
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: jaeger-collector
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - port: 16686  # HTTP query UI / API
+          protocol: TCP
+        - port: 16685  # gRPC query
+          protocol: TCP
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ingress-nginx
+      ports:
+        - port: 16686
+          protocol: TCP
+
+# ---------------------------------------------------------------------------
+# Placeholder for future incident-agent namespace
+# ---------------------------------------------------------------------------
+# When the incident-agent namespace is ready, add:
+#
+# ---
+# apiVersion: networking.k8s.io/v1
+# kind: NetworkPolicy
+# metadata:
+#   name: tracing-allow-incident-agent-jaeger
+#   namespace: tracing
+# spec:
+#   podSelector:
+#     matchLabels:
+#       app.kubernetes.io/name: jaeger-collector
+#   policyTypes:
+#     - Ingress
+#   ingress:
+#     - from:
+#         - namespaceSelector:
+#             matchLabels:
+#               kubernetes.io/metadata.name: incident-agent
+#       ports:
+#         - port: 16686
+#           protocol: TCP
+#         # gRPC query API (jaeger.api_v3 / api_v2)
+#         - port: 16685
+#           protocol: TCP
