@@ -90,3 +90,28 @@ def test_jsonl_tracer(tmp_path) -> None:
     lines = [json.loads(x) for x in (tmp_path / "inc1.jsonl").read_text().splitlines()]
     assert [x["kind"] for x in lines] == ["tool", "report"]
     assert all(x["incident"] == "inc1" for x in lines)
+
+
+async def test_provider_none_reports_raw_alert() -> None:
+    llm = build_llm(LLMConfig(provider="none"))
+    with pytest.raises(LLMError, match="disabled"):
+        await llm.chat([], [])
+
+
+def test_requirements_match_lock() -> None:
+    """requirements.txt (used by the Dockerfile) must be exported from the current uv.lock."""
+    import shutil
+    import subprocess
+
+    uv = shutil.which("uv")
+    if uv is None:
+        pytest.skip("uv not installed")
+    out = subprocess.run(  # noqa: S603 (fixed argv)
+        [uv, "export", "--frozen", "--no-dev", "--format", "requirements-txt", "-q"],
+        cwd=AGENT_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    body = lambda t: [ln for ln in t.splitlines() if not ln.startswith("#")]  # noqa: E731
+    assert body(out) == body((AGENT_ROOT / "requirements.txt").read_text())

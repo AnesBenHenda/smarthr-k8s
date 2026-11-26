@@ -250,6 +250,18 @@ class FakeLLM:
         return resp
 
 
+class DisabledLLM:
+    """provider "none": every request fails, so reports fall back to the raw alert."""
+
+    provider = "none"
+    model = "none"
+
+    async def chat(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
+    ) -> LLMResponse:
+        raise LLMError("LLM disabled (llm.provider: none)")
+
+
 class BudgetedLLM:
     """Wraps a provider with a per-UTC-day request cap (0 = unlimited)."""
 
@@ -280,6 +292,8 @@ def build_llm(cfg: LLMConfig, *, script: Script | None = None) -> LLM:
         inner = OllamaLLM(cfg)
     elif cfg.provider == "openrouter":
         inner = OpenRouterLLM(cfg)
+    elif cfg.provider == "none":
+        inner = DisabledLLM()
     else:
         if script is None:
             raise LLMError("provider 'fake' needs a script (tests and make demo only)")

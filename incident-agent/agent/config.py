@@ -14,7 +14,9 @@ AGENT_ROOT = Path(__file__).resolve().parent.parent
 
 
 class LLMConfig(BaseModel):
-    provider: Literal["ollama", "openrouter", "fake"] = "fake"
+    # "none": no LLM; every alert gets a raw-alert report (FR-15). Safe in-cluster default
+    # on the 8 GB laptop, where Ollama must not run next to kind (D-22, D-36).
+    provider: Literal["ollama", "openrouter", "fake", "none"] = "fake"
     base_url: str = "http://localhost:11434"
     model: str = "qwen3:4b"
     # OpenRouter only: tried in order when the primary is rate limited or unavailable.

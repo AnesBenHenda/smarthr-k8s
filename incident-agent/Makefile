@@ -1,6 +1,6 @@
 UV ?= uv
 
-.PHONY: install lint fmt test demo run eval benchmark
+.PHONY: install lint fmt test demo run eval benchmark requirements image kind-load
 
 install:
 	$(UV) sync
@@ -36,3 +36,18 @@ PROVIDER ?= ollama
 MODELS ?= qwen3:4b
 benchmark:
 	$(UV) run python -m evals.benchmark --provider $(PROVIDER) --models $(MODELS)
+
+# Hashed requirements for the image, exported from uv.lock.
+requirements:
+	$(UV) export --frozen --no-dev --format requirements-txt -o requirements.txt -q
+
+# Image tag = short Git SHA of the committed source (never latest). Refuses a dirty tree.
+TAG ?= $(shell git rev-parse --short=7 HEAD)
+image:
+	@git diff --quiet HEAD -- . || (echo "commit incident-agent/ first: the tag must match the source"; exit 1)
+	docker build -t incident-agent:$(TAG) .
+
+# Loads the image into the kind cluster named "smarthr" (context kind-smarthr).
+KIND_CLUSTER ?= smarthr
+kind-load:
+	kind load docker-image incident-agent:$(TAG) --name $(KIND_CLUSTER)

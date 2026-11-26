@@ -1,0 +1,9 @@
+.venv/
+out/
+tests/
+evals/
+**/__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.local.env
+Makefile
