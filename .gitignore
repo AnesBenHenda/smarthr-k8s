@@ -15,6 +15,9 @@ secrets.*.yaml
 # (keep the placeholder file, exclude any local copies with real data)
 k8s/secrets/secrets.local.yaml
 
+# Local env files with real values
+*.local.env
+
 # Helm chart dependencies & build artifacts
 helm/smarthr/charts/
 helm/smarthr/*.tgz
