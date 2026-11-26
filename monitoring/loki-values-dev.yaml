@@ -38,6 +38,8 @@ loki:
     retention_enabled: true
     working_directory: /var/loki/compactor
     compaction_interval: 10m
+    # Required by Loki 3.x when retention is enabled (crash-looped without it on kind).
+    delete_request_store: filesystem
 
 singleBinary:
   replicas: 1
