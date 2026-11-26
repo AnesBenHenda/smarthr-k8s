@@ -1,0 +1,293 @@
+{
+ "_comment": "Scenario 1 (employee OOMKilled), shapes from kind-smarthr; values made up.",
+ "routes": [
+  {
+   "host": "kubernetes.fixture",
+   "path": "/api/v1/namespaces/dev/pods",
+   "json": {
+    "items": [
+     {
+      "metadata": {
+       "name": "smarthr-employee-85f7bf468d-kjtg2",
+       "namespace": "dev",
+       "labels": {
+        "app": "smarthr-employee"
+       }
+      },
+      "spec": {
+       "containers": [
+        {
+         "name": "employee",
+         "resources": {
+          "limits": {
+           "cpu": "200m",
+           "memory": "48Mi"
+          },
+          "requests": {
+           "cpu": "50m",
+           "memory": "32Mi"
+          }
+         }
+        }
+       ]
+      },
+      "status": {
+       "phase": "Running",
+       "conditions": [
+        {
+         "type": "Ready",
+         "status": "False",
+         "reason": "ContainersNotReady",
+         "message": "containers with unready status: [employee]"
+        }
+       ],
+       "containerStatuses": [
+        {
+         "name": "employee",
+         "ready": false,
+         "restartCount": 6,
+         "image": "anesbhd/smarthr-employee:latest",
+         "state": {
+          "waiting": {
+           "reason": "CrashLoopBackOff"
+          }
+         },
+         "lastState": {
+          "terminated": {
+           "reason": "OOMKilled",
+           "exitCode": 137,
+           "finishedAt": "2026-11-26T14:02:11Z"
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "host": "kubernetes.fixture",
+   "path": "/api/v1/namespaces/dev/pods/smarthr-employee-85f7bf468d-kjtg2",
+   "json": {
+    "metadata": {
+     "name": "smarthr-employee-85f7bf468d-kjtg2",
+     "namespace": "dev",
+     "labels": {
+      "app": "smarthr-employee"
+     }
+    },
+    "spec": {
+     "containers": [
+      {
+       "name": "employee",
+       "resources": {
+        "limits": {
+         "cpu": "200m",
+         "memory": "48Mi"
+        },
+        "requests": {
+         "cpu": "50m",
+         "memory": "32Mi"
+        }
+       }
+      }
+     ]
+    },
+    "status": {
+     "phase": "Running",
+     "conditions": [
+      {
+       "type": "Ready",
+       "status": "False",
+       "reason": "ContainersNotReady",
+       "message": "containers with unready status: [employee]"
+      }
+     ],
+     "containerStatuses": [
+      {
+       "name": "employee",
+       "ready": false,
+       "restartCount": 6,
+       "image": "anesbhd/smarthr-employee:latest",
+       "state": {
+        "waiting": {
+         "reason": "CrashLoopBackOff"
+        }
+       },
+       "lastState": {
+        "terminated": {
+         "reason": "OOMKilled",
+         "exitCode": 137,
+         "finishedAt": "2026-11-26T14:02:11Z"
+        }
+       }
+      }
+     ]
+    }
+   }
+  },
+  {
+   "host": "kubernetes.fixture",
+   "path": "/api/v1/namespaces/dev/events",
+   "json": {
+    "items": [
+     {
+      "type": "Warning",
+      "reason": "BackOff",
+      "count": 14,
+      "lastTimestamp": "2026-11-26T14:03:40Z",
+      "involvedObject": {
+       "kind": "Pod",
+       "name": "smarthr-employee-85f7bf468d-kjtg2"
+      },
+      "message": "Back-off restarting failed container employee in pod smarthr-employee-85f7bf468d-kjtg2"
+     },
+     {
+      "type": "Normal",
+      "reason": "Pulled",
+      "count": 6,
+      "lastTimestamp": "2026-11-26T14:02:15Z",
+      "involvedObject": {
+       "kind": "Pod",
+       "name": "smarthr-employee-85f7bf468d-kjtg2"
+      },
+      "message": "Container image already present on machine"
+     },
+     {
+      "type": "Normal",
+      "reason": "Started",
+      "count": 6,
+      "lastTimestamp": "2026-11-26T14:02:16Z",
+      "involvedObject": {
+       "kind": "Pod",
+       "name": "smarthr-auth-5d46579d68-5lp4p"
+      },
+      "message": "Started container auth"
+     }
+    ]
+   }
+  },
+  {
+   "host": "prometheus.fixture",
+   "path": "/api/v1/query_range",
+   "json": {
+    "status": "success",
+    "data": {
+     "resultType": "matrix",
+     "result": [
+      {
+       "metric": {
+        "namespace": "dev",
+        "pod": "smarthr-employee-85f7bf468d-kjtg2",
+        "container": "employee"
+       },
+       "values": [
+        [
+         1795700000,
+         "30000000.0"
+        ],
+        [
+         1795700060,
+         "41000000.0"
+        ],
+        [
+         1795700120,
+         "48000000.0"
+        ],
+        [
+         1795700180,
+         "49900000.0"
+        ],
+        [
+         1795700240,
+         "12000000.0"
+        ],
+        [
+         1795700300,
+         "38000000.0"
+        ],
+        [
+         1795700360,
+         "50200000.0"
+        ]
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "host": "prometheus.fixture",
+   "path": "/api/v1/query",
+   "json": {
+    "status": "success",
+    "data": {
+     "resultType": "vector",
+     "result": [
+      {
+       "metric": {
+        "namespace": "dev",
+        "pod": "smarthr-employee-85f7bf468d-kjtg2",
+        "container": "employee"
+       },
+       "value": [
+        1795700400,
+        "6"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "host": "prometheus.fixture",
+   "path": "/api/v1/alerts",
+   "json": {
+    "status": "success",
+    "data": {
+     "alerts": [
+      {
+       "labels": {
+        "alertname": "SmarthrPodOOMKilled",
+        "severity": "critical",
+        "namespace": "dev",
+        "app": "smarthr-employee",
+        "pod": "smarthr-employee-85f7bf468d-kjtg2",
+        "container": "employee"
+       },
+       "annotations": {
+        "summary": "Pod smarthr-employee-85f7bf468d-kjtg2 was OOMKilled",
+        "description": "Container employee was terminated by the OOM killer."
+       },
+       "state": "firing",
+       "activeAt": "2026-11-26T14:02:30Z",
+       "value": "1e+00"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "host": "loki.fixture",
+   "path": "/loki/api/v1/query_range",
+   "json": {
+    "status": "success",
+    "data": {
+     "resultType": "streams",
+     "result": []
+    }
+   }
+  },
+  {
+   "host": "jaeger.fixture",
+   "path": "/api/v3/traces",
+   "status": 404,
+   "json": {
+    "error": {
+     "message": "trace not found"
+    }
+   }
+  }
+ ]
+}

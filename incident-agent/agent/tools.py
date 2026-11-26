@@ -1,0 +1,474 @@
+"""Read-only investigation tools (PRD §5.2).
+
+Every tool:
+- talks to the cluster only through the GET-only clients in ``readonly.py``;
+- is pinned to the `dev` namespace and validates names before building any query;
+- returns plain text that is size-capped (FR-6) and redacted (FR-8) before the LLM sees it.
+
+The LLM never writes raw LogQL: ``get_logs`` builds the query itself so the log
+allow-list cannot be bypassed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx
+
+from agent.config import Settings
+from agent.readonly import Backends
+from agent.redaction import redact
+
+_NAME_RE = re.compile(r"^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$")
+_TRACE_ID_RE = re.compile(r"^[0-9a-f]{16,32}$")
+_LOG_LEVELS = ("CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG")
+
+ToolFunc = Callable[[dict[str, Any]], Awaitable[str]]
+
+
+class ToolInputError(ValueError):
+    """Invalid or disallowed tool arguments; the message is shown to the LLM."""
+
+
+@dataclass
+class ToolSpec:
+    name: str
+    description: str
+    parameters: dict[str, Any]
+    func: ToolFunc
+
+    def schema(self) -> dict[str, Any]:
+        """OpenAI-style function spec (also accepted by Ollama /api/chat)."""
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": self.parameters,
+            },
+        }
+
+
+@dataclass
+class ToolResult:
+    name: str
+    output: str
+    ok: bool
+    latency_s: float
+
+
+def _check_name(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not _NAME_RE.match(value):
+        raise ToolInputError(f"invalid {field}: must be a Kubernetes object name")
+    return value
+
+
+def _int_arg(args: dict[str, Any], key: str, default: int, lo: int, hi: int) -> int:
+    raw = args.get(key, default)
+    try:
+        value = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ToolInputError(f"{key} must be an integer") from exc
+    return max(lo, min(hi, value))
+
+
+def _logql_string(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def cap_output(text: str, max_lines: int, max_bytes: int) -> str:
+    lines = text.splitlines()
+    if len(lines) > max_lines:
+        dropped = len(lines) - max_lines
+        lines = lines[:max_lines] + [f"... [truncated {dropped} more lines]"]
+    out = "\n".join(lines)
+    raw = out.encode("utf-8")
+    if len(raw) > max_bytes:
+        out = raw[:max_bytes].decode("utf-8", errors="ignore") + "\n... [truncated to size cap]"
+    return out
+
+
+async def _get_json(client: httpx.AsyncClient, path: str, **params: Any) -> Any:
+    resp = await client.get(path, params=params or None)
+    if resp.status_code == 404:
+        return None
+    resp.raise_for_status()
+    return resp.json()
+
+
+class Toolbox:
+    def __init__(self, settings: Settings, backends: Backends) -> None:
+        self.settings = settings
+        self.backends = backends
+        self.ns = settings.namespace
+        self._specs: dict[str, ToolSpec] = {s.name: s for s in self._build_specs()}
+
+    # ------------------------------------------------------------------ public
+
+    @property
+    def names(self) -> list[str]:
+        return list(self._specs)
+
+    def schemas(self) -> list[dict[str, Any]]:
+        return [s.schema() for s in self._specs.values()]
+
+    async def call(self, name: str, args: dict[str, Any] | None) -> ToolResult:
+        start = time.monotonic()
+        spec = self._specs.get(name)
+        if spec is None:
+            return ToolResult(name, f"error: unknown tool {name!r}", False, 0.0)
+        limits = self.settings.limits
+        try:
+            raw = await asyncio.wait_for(spec.func(dict(args or {})), limits.tool_timeout_s)
+            ok = True
+        except ToolInputError as exc:
+            raw, ok = f"error: {exc}", False
+        except TimeoutError:
+            raw, ok = f"error: {name} timed out after {limits.tool_timeout_s:.0f}s", False
+        except httpx.HTTPError as exc:
+            raw, ok = f"error: backend request failed ({type(exc).__name__})", False
+        output = redact(cap_output(raw, limits.max_output_lines, limits.max_output_bytes))
+        return ToolResult(name, output, ok, time.monotonic() - start)
+
+    # ------------------------------------------------------------------ tools
+
+    async def query_prometheus(self, args: dict[str, Any]) -> str:
+        query = args.get("query")
+        if not isinstance(query, str) or not query.strip() or len(query) > 1000:
+            raise ToolInputError("query must be a non-empty PromQL string (max 1000 chars)")
+        minutes = args.get("minutes")
+        client = self.backends.prometheus
+        if minutes in (None, 0, "0", ""):
+            data = await _get_json(client, "/api/v1/query", query=query)
+            return self._format_prom(query, data, ranged=False)
+        mins = _int_arg(args, "minutes", 30, 1, 180)
+        end = time.time()
+        step = max(15, mins * 60 // 30)
+        data = await _get_json(
+            client,
+            "/api/v1/query_range",
+            query=query,
+            start=end - mins * 60,
+            end=end,
+            step=step,
+        )
+        return self._format_prom(query, data, ranged=True)
+
+    @staticmethod
+    def _format_prom(query: str, data: Any, *, ranged: bool) -> str:
+        if not data or data.get("status") != "success":
+            err = (data or {}).get("error", "no data")
+            return f"query failed: {err}"
+        result = data["data"]["result"]
+        if not result:
+            return f"no series for: {query}"
+        out = [f"{len(result)} series for: {query}"]
+        for series in result[:20]:
+            labels = ",".join(
+                f"{k}={v}" for k, v in sorted(series["metric"].items()) if k != "__name__"
+            )
+            if ranged:
+                values = [float(v) for _, v in series.get("values", [])]
+                if not values:
+                    continue
+                out.append(
+                    f"{{{labels}}} last={values[-1]:.4g} min={min(values):.4g} "
+                    f"max={max(values):.4g} points={len(values)}"
+                )
+            else:
+                out.append(f"{{{labels}}} value={float(series['value'][1]):.4g}")
+        if len(result) > 20:
+            out.append(f"... {len(result) - 20} more series")
+        return "\n".join(out)
+
+    async def _pods(self, args: dict[str, Any]) -> list[dict[str, Any]]:
+        client = self.backends.kubernetes
+        base = f"/api/v1/namespaces/{self.ns}/pods"
+        if args.get("pod"):
+            pod = _check_name(args["pod"], "pod")
+            item = await _get_json(client, f"{base}/{pod}")
+            return [item] if item else []
+        if args.get("app"):
+            app = _check_name(args["app"], "app")
+            data = await _get_json(client, base, labelSelector=f"app={app}")
+            return (data or {}).get("items", [])
+        raise ToolInputError("give either pod or app")
+
+    async def get_pod_status(self, args: dict[str, Any]) -> str:
+        pods = await self._pods(args)
+        if not pods:
+            return f"no pods found in namespace {self.ns} for {args}"
+        out: list[str] = []
+        for pod in pods[:10]:
+            meta, status, spec = pod["metadata"], pod.get("status", {}), pod.get("spec", {})
+            out.append(
+                f"pod {meta['name']} app={meta.get('labels', {}).get('app', '')} "
+                f"phase={status.get('phase')}"
+            )
+            limits = {
+                c["name"]: c.get("resources", {}).get("limits", {})
+                for c in spec.get("containers", [])
+            }
+            for cs in status.get("containerStatuses", []):
+                state = cs.get("state", {})
+                last = cs.get("lastState", {}).get("terminated") or {}
+                current = next(iter(state), "unknown")
+                reason = (state.get(current) or {}).get("reason", "")
+                line = (
+                    f"  container {cs['name']} ready={cs.get('ready')} "
+                    f"restarts={cs.get('restartCount', 0)} state={current}"
+                    + (f"({reason})" if reason else "")
+                )
+                if last:
+                    line += (
+                        f" last_terminated={last.get('reason')} exit={last.get('exitCode')}"
+                        f" at={last.get('finishedAt')}"
+                    )
+                if limits.get(cs["name"]):
+                    line += f" limits={json.dumps(limits[cs['name']], sort_keys=True)}"
+                line += f" image={cs.get('image', '')}"
+                out.append(line)
+            for cond in status.get("conditions", []):
+                if cond.get("status") != "True":
+                    out.append(
+                        f"  condition {cond['type']}=False reason={cond.get('reason', '')} "
+                        f"{cond.get('message', '')}".rstrip()
+                    )
+        return "\n".join(out)
+
+    async def get_pod_events(self, args: dict[str, Any]) -> str:
+        pod = _check_name(args["pod"], "pod") if args.get("pod") else None
+        app = _check_name(args["app"], "app") if args.get("app") else None
+        if not pod and not app:
+            raise ToolInputError("give either pod or app")
+        data = await _get_json(
+            self.backends.kubernetes, f"/api/v1/namespaces/{self.ns}/events", limit=500
+        )
+        items = (data or {}).get("items", [])
+
+        def matches(ev: dict[str, Any]) -> bool:
+            name = ev.get("involvedObject", {}).get("name", "")
+            if pod:
+                return name == pod
+            return name == app or name.startswith(f"{app}-")
+
+        def when(ev: dict[str, Any]) -> str:
+            return ev.get("lastTimestamp") or ev.get("eventTime") or ""
+
+        events = sorted((e for e in items if matches(e)), key=when, reverse=True)[:20]
+        if not events:
+            return f"no events in {self.ns} for {pod or app} (events expire after ~1h)"
+        return "\n".join(
+            f"{when(e)} {e.get('type')} {e.get('reason')} "
+            f"{e['involvedObject'].get('kind')}/{e['involvedObject'].get('name')} "
+            f"x{e.get('count', 1)}: {e.get('message', '').strip()}"
+            for e in events
+        )
+
+    async def get_logs(self, args: dict[str, Any]) -> str:
+        cfg = self.settings.logs
+        app = _check_name(args.get("app"), "app")
+        if app in cfg.excluded_apps or app not in cfg.allowed_apps:
+            raise ToolInputError(
+                f"logs for {app} are not on the allow-list (policy, not a failure); "
+                "use pod status, events or metrics instead"
+            )
+        selector = f'namespace="{self.ns}", app="{app}"'
+        if args.get("pod"):
+            selector += f', pod="{_check_name(args["pod"], "pod")}"'
+        query = "{" + selector + "}"
+        if args.get("contains"):
+            text = str(args["contains"])[:200]
+            query += f' |= "{_logql_string(text)}"'
+        level = str(args.get("level", "")).upper()
+        if level:
+            if level not in _LOG_LEVELS:
+                raise ToolInputError(f"level must be one of {_LOG_LEVELS}")
+            query += f' | json | levelname="{level}"'
+        mins = _int_arg(args, "minutes", cfg.default_lookback_minutes, 1, 180)
+        end = time.time_ns()
+        data = await _get_json(
+            self.backends.loki,
+            "/loki/api/v1/query_range",
+            query=query,
+            start=end - mins * 60 * 1_000_000_000,
+            end=end,
+            limit=cfg.max_lines,
+            direction="backward",
+        )
+        rows: list[tuple[str, str, str]] = []
+        for stream in ((data or {}).get("data") or {}).get("result", []):
+            pod_name = stream.get("stream", {}).get("pod", "")
+            for ts, line in stream.get("values", []):
+                rows.append((ts, pod_name, line))
+        if not rows:
+            return (
+                f"no log lines for {query} in the last {mins} min "
+                "(absence of logs is unknown, not evidence of health)"
+            )
+        rows.sort(reverse=True)
+        out = [f"{len(rows)} lines for {query} (newest first):"]
+        for ts, pod_name, line in rows[: cfg.max_lines]:
+            stamp = datetime.fromtimestamp(int(ts) / 1e9, UTC).strftime("%H:%M:%S")
+            out.append(f"{stamp} {pod_name}: {line.strip()[:400]}")
+        return "\n".join(out)
+
+    async def get_trace(self, args: dict[str, Any]) -> str:
+        """Jaeger v2 query API v3 (agent-integration.md §5). Response is OTLP JSON.
+        TODO(verify): field names against a real SmartHR span once services export
+        traces (only the telemetrygen test traces were checked)."""
+        unknown = (
+            "UNKNOWN: no traces found{}. SmartHR services are not instrumented yet, so a "
+            "missing trace is not evidence of anything."
+        )
+        client = self.backends.jaeger
+        if args.get("trace_id"):
+            trace_id = str(args["trace_id"]).lower()
+            if not _TRACE_ID_RE.match(trace_id):
+                raise ToolInputError("trace_id must be 16-32 hex characters")
+            data = await _get_json(client, f"/api/v3/traces/{trace_id}")
+            where = f" for trace {trace_id}"
+        else:
+            service = _check_name(args.get("service"), "service")
+            mins = _int_arg(args, "minutes", 15, 1, 120)
+            now = datetime.now(UTC)
+            data = await _get_json(
+                client,
+                "/api/v3/traces",
+                **{
+                    "query.service_name": service,
+                    "query.start_time_min": (now - timedelta(minutes=mins)).isoformat(),
+                    "query.start_time_max": now.isoformat(),
+                    "query.search_depth": 20,
+                },
+            )
+            where = f" for service {service} in the last {mins} min"
+        spans = _otlp_spans(data)
+        if not spans:
+            return unknown.format(where)
+        traces = {s["trace_id"] for s in spans}
+        errors = sorted((s for s in spans if s["error"]), key=lambda s: s["start"])
+        out = [f"{len(traces)} traces, {len(spans)} spans{where}; {len(errors)} error spans"]
+        if errors:
+            first = errors[0]
+            out.append(
+                f"first failing span: {first['service']} '{first['name']}' "
+                f"trace={first['trace_id']} {first['duration_ms']:.0f}ms {first['message']}"
+            )
+        slowest = sorted(spans, key=lambda s: s["duration_ms"], reverse=True)[:5]
+        out += [
+            f"slow span: {s['service']} '{s['name']}' {s['duration_ms']:.0f}ms "
+            f"trace={s['trace_id']}"
+            for s in slowest
+        ]
+        return "\n".join(out)
+
+    # ------------------------------------------------------------------ specs
+
+    def _build_specs(self) -> list[ToolSpec]:
+        pod_or_app = {
+            "type": "object",
+            "properties": {
+                "pod": {"type": "string", "description": "exact pod name in namespace dev"},
+                "app": {"type": "string", "description": "value of the pod label app"},
+            },
+        }
+        return [
+            ToolSpec(
+                "query_prometheus",
+                "Run a read-only PromQL query against Prometheus. Without `minutes` it is an "
+                "instant query; with `minutes` it returns last/min/max over that window.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "PromQL expression"},
+                        "minutes": {"type": "integer", "description": "range window, 1-180"},
+                    },
+                    "required": ["query"],
+                },
+                self.query_prometheus,
+            ),
+            ToolSpec(
+                "get_pod_status",
+                "Pod phase, readiness, restart counts, current waiting reason, last "
+                "termination reason (e.g. OOMKilled), resource limits and image.",
+                pod_or_app,
+                self.get_pod_status,
+            ),
+            ToolSpec(
+                "get_pod_events",
+                "Recent Kubernetes events (probe failures, image pulls, kills, scheduling) "
+                "for a pod, or for an app's pods/workloads.",
+                pod_or_app,
+                self.get_pod_events,
+            ),
+            ToolSpec(
+                "get_logs",
+                "Recent log lines for an allowed app (newest first). Logs of document, "
+                "employee and recruitment services are not available by policy.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "app": {"type": "string", "description": "pod label app"},
+                        "pod": {"type": "string", "description": "optional exact pod name"},
+                        "contains": {"type": "string", "description": "optional substring"},
+                        "level": {"type": "string", "enum": list(_LOG_LEVELS)},
+                        "minutes": {"type": "integer", "description": "lookback, 1-180"},
+                    },
+                    "required": ["app"],
+                },
+                self.get_logs,
+            ),
+            ToolSpec(
+                "get_trace",
+                "Find failing or slow spans in Jaeger for a service, or fetch one trace by "
+                "id. Returns UNKNOWN when no traces exist.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "service": {"type": "string", "description": "OTEL service name"},
+                        "trace_id": {"type": "string"},
+                        "minutes": {"type": "integer", "description": "lookback, 1-120"},
+                    },
+                },
+                self.get_trace,
+            ),
+        ]
+
+
+def _otlp_spans(data: Any) -> list[dict[str, Any]]:
+    """Flatten an OTLP JSON TracesData payload (``{"result": {"resourceSpans": ...}}``)."""
+    if not isinstance(data, dict):
+        return []
+    result = data.get("result", data)
+    spans: list[dict[str, Any]] = []
+    for rs in (result or {}).get("resourceSpans", []) or []:
+        service = ""
+        for attr in rs.get("resource", {}).get("attributes", []):
+            if attr.get("key") == "service.name":
+                service = attr.get("value", {}).get("stringValue", "")
+        for ss in rs.get("scopeSpans", []) or []:
+            for sp in ss.get("spans", []) or []:
+                status = sp.get("status", {}) or {}
+                code = status.get("code")
+                start = int(sp.get("startTimeUnixNano", 0) or 0)
+                end = int(sp.get("endTimeUnixNano", 0) or 0)
+                spans.append(
+                    {
+                        "service": service,
+                        "name": sp.get("name", ""),
+                        "trace_id": sp.get("traceId", ""),
+                        "start": start,
+                        "duration_ms": max(0, end - start) / 1e6,
+                        "error": code in (2, "STATUS_CODE_ERROR"),
+                        "message": status.get("message", ""),
+                    }
+                )
+    return spans

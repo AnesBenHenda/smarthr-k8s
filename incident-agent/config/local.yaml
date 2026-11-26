@@ -1,0 +1,40 @@
+# Host-side run against port-forwards (no cluster changes). Start them first:
+#   kubectl --context kind-smarthr port-forward -n monitoring svc/monitoring-prometheus 19090:9090
+#   kubectl --context kind-smarthr port-forward -n logging svc/loki 13100:3100
+#   kubectl --context kind-smarthr port-forward -n tracing svc/jaeger-collector 16686:16686
+#   kubectl --context kind-smarthr proxy --port 18001   # Kubernetes API, uses your kubeconfig
+# Your kubeconfig user is cluster-admin, so on the host the read-only guarantee comes from
+# the GET-only clients alone; in the cluster (Phase 4) the get/list Role adds a second layer.
+namespace: dev
+
+llm:
+  # D-22: develop on the fake LLM (make demo / tests). Ollama only with the kind cluster
+  # stopped, which makes a live run impossible on this laptop; OpenRouter needs
+  # OPENROUTER_API_KEY in incident-agent/agent.local.env (git-ignored).
+  provider: ollama
+  base_url: http://localhost:11434
+  model: qwen3:4b
+  keep_alive: 0
+  think: false
+  daily_request_cap: 0
+
+endpoints:
+  prometheus_url: http://localhost:19090
+  loki_url: http://localhost:13100
+  jaeger_url: http://localhost:16686
+  kubernetes_url: http://localhost:18001
+  kubernetes_token_file: null
+  kubernetes_ca_file: null
+
+poller:
+  enabled: true
+  interval_s: 30
+
+output:
+  console: true
+  report_dir: out/reports
+  trace_dir: out/traces
+
+server:
+  host: 127.0.0.1
+  port: 8000
