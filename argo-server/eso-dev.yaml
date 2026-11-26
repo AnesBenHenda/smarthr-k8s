@@ -33,13 +33,14 @@ spec:
               cpu: 50m
               memory: 32Mi
         certController:
+          # 32Mi was OOMKilled on kind (cert-controller caches CRDs and Secrets).
           resources:
             requests:
               cpu: 10m
-              memory: 16Mi
+              memory: 48Mi
             limits:
               cpu: 50m
-              memory: 32Mi
+              memory: 128Mi
   destination:
     server: https://kubernetes.default.svc
     namespace: external-secrets
