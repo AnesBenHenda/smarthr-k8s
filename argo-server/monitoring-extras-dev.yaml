@@ -10,7 +10,9 @@ spec:
   project: default
   sources:
     - repoURL: https://github.com/AnesBenHenda/smarthr-k8s.git
-      targetRevision: feat/dev-observability  # TODO: revert to main before merge
+      # feat/incident-agent adds the incident-agent NetworkPolicies and contains all of
+      # feat/dev-observability.
+      targetRevision: feat/incident-agent  # TODO: revert to main before merge
       path: monitoring/dev
       directory:
         recurse: true

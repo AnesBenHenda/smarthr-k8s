@@ -1,0 +1,56 @@
+name: Incident agent
+
+on:
+  pull_request:
+    paths:
+      - 'incident-agent/**'
+      - 'helm/incident-agent/**'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: incident-agent
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.23"
+
+      - name: Install dependencies (from uv.lock)
+        run: uv sync --frozen --python 3.12
+
+      - name: ruff
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      # Fake LLM only: no network, no cluster, no API keys (D-23).
+      - name: pytest (includes redaction and read-only tests)
+        run: uv run pytest -q
+
+      - name: Eval harness (fake LLM)
+        run: uv run python -m evals.run --llm fake
+
+  chart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.15.0
+
+      - name: helm lint + template (dev)
+        run: |
+          helm lint helm/incident-agent \
+            -f helm/incident-agent/values.yaml \
+            -f helm/incident-agent/values-dev.yaml
+          helm template incident-agent helm/incident-agent \
+            -f helm/incident-agent/values.yaml \
+            -f helm/incident-agent/values-dev.yaml \
+            --namespace incident-agent > /tmp/agent-dev.yaml

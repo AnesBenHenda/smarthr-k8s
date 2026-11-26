@@ -518,11 +518,11 @@ not change the diagnosis.
 
 ## 7. Network access for the `incident-agent` namespace
 
-The `monitoring`, `logging` and `tracing` namespaces are default-deny. Each
-policy file contains a commented ingress placeholder for the agent. When the
-agent is deployed (`argo-server/agent-dev.yaml`, a later task), uncomment them:
+The `monitoring`, `logging` and `tracing` namespaces are default-deny. Since the
+agent's Phase 4 these ingress policies are active (no longer placeholders), plus
+`monitoring-prometheus-scrape-incident-agent` (Prometheus egress to the agent on TCP 8000):
 
-| File | Placeholder policy | Allows from `incident-agent` to |
+| File | Policy | Allows from `incident-agent` to |
 |---|---|---|
 | `monitoring/dev/networkpolicies/monitoring-netpols.yaml` | `monitoring-allow-incident-agent-prometheus` | pods `app.kubernetes.io/name: prometheus`, TCP 9090 |
 | `monitoring/dev/networkpolicies/logging-netpols.yaml` | `logging-allow-incident-agent-loki` | pods `app.kubernetes.io/name: loki` ✅ label, TCP 3100 |
@@ -530,15 +530,16 @@ agent is deployed (`argo-server/agent-dev.yaml`, a later task), uncomment them:
 
 All three select the namespace with `kubernetes.io/metadata.name: incident-agent`.
 
-The agent's own **egress** policy is a commented placeholder
-(`incident-agent-egress`) at the end of `monitoring-netpols.yaml`:
+The agent's own default-deny and **egress** policy live in
+`helm/incident-agent/templates/networkpolicy.yaml` (the Ollama or OpenRouter rule is rendered
+only for that `llm.provider`):
 
 | Destination | Port | Notes |
 |---|---|---|
 | kube-dns (`kube-system`, `k8s-app: kube-dns`) | UDP/TCP 53 | name resolution |
 | Prometheus (`monitoring`) | TCP 9090 | |
 | Loki (`logging`) | TCP 3100 | |
-| Jaeger query (`tracing`) | TCP 16686, 16685 | |
+| Jaeger query (`tracing`) | TCP 16686 | the agent uses HTTP `/api/v3` only; 16685 stays allowed on the Jaeger side |
 | Kubernetes API | TCP **6443** to `ipBlock 172.19.0.0/16` | The API server is not a pod. After DNAT the destination is the control-plane node (`kubectl get endpoints kubernetes -n default` → `172.19.0.2:6443`). A `namespaceSelector: default` on 443 does **not** work; this broke Fluent Bit and the Grafana sidecar until it was fixed ✅ |
 | Ollama on the host | TCP 11434 to `ipBlock 172.19.0.1/32` | `docker network inspect kind` → subnet `172.19.0.0/16`, gateway `172.19.0.1`. Ollama must listen on all interfaces: `OLLAMA_HOST=0.0.0.0:11434` on the host. Re-check the subnet if the docker `kind` network is recreated |
 
@@ -546,8 +547,9 @@ RBAC (PRD Appendix A): one `Role` in `dev` with `get`/`list` on `pods`,
 `pods/log` and `events`, bound to ServiceAccount `incident-agent` in namespace
 `incident-agent`. The agent is read-only and needs no write verbs.
 
-Secrets for the agent come from Vault or ESO (path e.g. `smarthr/dev/agent`).
-None are stored in Git.
+Secrets for the agent come from Vault via ESO, only for OpenRouter: path
+`secret/smarthr/agent`, role `smarthr-agent-dev` bound to SA `incident-agent` in namespace
+`incident-agent` (docs/agent/DECISIONS.md D-25, D-38). None are stored in Git.
 
 ---
 

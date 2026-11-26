@@ -1,0 +1,9 @@
+image:
+  # Short SHA of the commit that holds the agent source; built with `make image`.
+  tag: "d48b547"
+
+config:
+  llm:
+    # D-36: "none" until you choose. Ollama in the cluster would load a ~3 GB model next to
+    # kind (D-22); OpenRouter needs externalSecret.enabled and the Vault secret.
+    provider: none

@@ -125,3 +125,36 @@ No cluster access in Phase 3.
 ### TODO(verify)
 - `min_score` 3.0 against the queries a real model writes (first benchmark run)
 - Phase 4 image: copy `corpus/` and `prompts/` into the image (read-only rootfs is fine, the index lives in memory)
+
+## Phase 4: image, chart, Argo app (2026-11-27, approved)
+
+- [x] `incident-agent/Dockerfile`: digest-pinned `python:3.12.13-slim-trixie`, hashed `requirements.txt` from `uv.lock`, uid 1000, `ENTRYPOINT python -m agent.app` (D-39)
+- [x] `llm.provider: none` (D-36), in-cluster default
+- [x] Image `incident-agent:d48b547` (commit d48b547), 195 MB; `kind load` into `smarthr-control-plane` and `smarthr-worker` (`smarthr-worker2` is stopped, so `make kind-load` takes `KIND_NODES`)
+- [x] `helm/incident-agent`: SA, Role + RoleBinding in `dev` (get/list pods, pods/log, events), ConfigMap (settings), Deployment (1 replica, Recreate, hardened, /healthz probes, 256Mi limit), Service, ServiceMonitor, NetworkPolicies (default-deny; LLM rule per provider), optional ESO SecretStore + ExternalSecret
+- [x] `argo-server/agent-dev.yaml` (`feat/incident-agent`, TODO revert to main); `monitoring-extras-dev` now tracks `feat/incident-agent` (D-37)
+- [x] `monitoring/dev/networkpolicies/`: incident-agent placeholders activated (Prometheus 9090, Loki 3100, Jaeger 16686/16685) + Prometheus scrape egress to the agent on 8000
+- [x] `.github/workflows/incident-agent.yml`: ruff, pytest (redaction + read-only tests), fake-LLM eval, helm lint/template (D-23)
+- [x] README "AI Incident Agent (dev)" section, `helm/SECURITY.md`, `agent-integration.md` §7
+- [ ] **Deploy**: needs `git push origin feat/incident-agent` (your approval) and then `kubectl apply -n argocd -f argo-server/agent-dev.yaml -f argo-server/monitoring-extras-dev.yaml`
+
+### Checks
+| Check | Result |
+|---|---|
+| ruff / format / pytest | ✅ clean / 117 passed (new: provider none, requirements in sync with uv.lock) |
+| `make eval` (fake) | ✅ gate PASS |
+| `helm lint` + `helm template` (none / ollama / openrouter+ESO) | ✅ 10 / 10 / 12 objects; LLM egress rule only for its provider |
+| `kubectl apply --dry-run=client` chart, netpols, both Argo apps | ✅ |
+| Rendered ConfigMap settings loaded by `agent.config.load_settings` | ✅ |
+| Image smoke test (`--read-only`, uid 1000, cap-drop ALL, poller off) | ✅ /healthz, POST /alert → `llm_unavailable` report in /tmp, /metrics, 74 MiB |
+| Stage/prod `helm template` md5 | ✅ unchanged (84121ce6…, 59935dda…) |
+| MemAvailable | 1674 MB start, 1548–1584 MB during build/load |
+
+### Live changes so far
+- `kind load docker-image incident-agent:d48b547` into the two running nodes of kind cluster `smarthr` (context `kind-smarthr`).
+
+### TODO(verify) after deploy
+- Pod starts with the read-only rootfs and reaches Prometheus, Loki, Jaeger, the API (6443) through the NetworkPolicies
+- `kubectl auth can-i` matrix for SA `incident-agent` (list pods yes; delete pods, get secrets no)
+- Prometheus target `incident-agent` up
+- `astral-sh/setup-uv@v6` action tag (CI not run yet)

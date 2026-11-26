@@ -245,117 +245,51 @@ spec:
           protocol: TCP
 
 # ---------------------------------------------------------------------------
-# Placeholder for future incident-agent namespace
+# incident-agent: query Prometheus (agent chart: helm/incident-agent)
 # ---------------------------------------------------------------------------
-# When the incident-agent namespace is ready, add:
-#
-# ---
-# apiVersion: networking.k8s.io/v1
-# kind: NetworkPolicy
-# metadata:
-#   name: monitoring-allow-incident-agent-prometheus
-#   namespace: monitoring
-# spec:
-#   podSelector:
-#     matchLabels:
-#       app.kubernetes.io/name: prometheus
-#   policyTypes:
-#     - Ingress
-#   ingress:
-#     - from:
-#         - namespaceSelector:
-#             matchLabels:
-#               kubernetes.io/metadata.name: incident-agent
-#       ports:
-#         - port: 9090
-#           protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: monitoring-allow-incident-agent-prometheus
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: incident-agent
+      ports:
+        - port: 9090
+          protocol: TCP
 
-# ---------------------------------------------------------------------------
-# Placeholder: egress for the future incident-agent namespace
-# ---------------------------------------------------------------------------
-# The agent's own namespace should be default-deny with these egress allows.
-# Do not enable until the incident-agent namespace and Ollama setup exist.
-#
-# Ollama runs on the host, outside the cluster. From the kind node it is
-# reachable at the docker "kind" network gateway:
-#   docker network inspect kind  ->  IPv4 subnet 172.19.0.0/16, gateway 172.19.0.1
-# (checked 2026-11-26; the subnet can change if the docker "kind" network is
-# recreated, so re-check before enabling).
-# Ollama listens on 127.0.0.1:11434 by default. It must listen on all
-# interfaces to be reachable from pods: set OLLAMA_HOST=0.0.0.0:11434 on the
-# host (e.g. systemd override for ollama.service) and restart Ollama.
-# The Kubernetes API endpoint IP: kubectl get endpoints kubernetes -n default
-#
-# ---
-# apiVersion: networking.k8s.io/v1
-# kind: NetworkPolicy
-# metadata:
-#   name: incident-agent-egress
-#   namespace: incident-agent
-# spec:
-#   podSelector: {}
-#   policyTypes:
-#     - Egress
-#   egress:
-#     # DNS
-#     - to:
-#         - namespaceSelector:
-#             matchLabels:
-#               kubernetes.io/metadata.name: kube-system
-#           podSelector:
-#             matchLabels:
-#               k8s-app: kube-dns
-#       ports:
-#         - port: 53
-#           protocol: UDP
-#         - port: 53
-#           protocol: TCP
-#     # Prometheus
-#     - to:
-#         - namespaceSelector:
-#             matchLabels:
-#               kubernetes.io/metadata.name: monitoring
-#           podSelector:
-#             matchLabels:
-#               app.kubernetes.io/name: prometheus
-#       ports:
-#         - port: 9090
-#           protocol: TCP
-#     # Loki
-#     - to:
-#         - namespaceSelector:
-#             matchLabels:
-#               kubernetes.io/metadata.name: logging
-#           podSelector:
-#             matchLabels:
-#               app.kubernetes.io/name: loki
-#       ports:
-#         - port: 3100
-#           protocol: TCP
-#     # Jaeger query (HTTP + gRPC)
-#     - to:
-#         - namespaceSelector:
-#             matchLabels:
-#               kubernetes.io/metadata.name: tracing
-#           podSelector:
-#             matchLabels:
-#               app.kubernetes.io/name: jaeger  # pod label (chart 4.20.0); the Service is jaeger-collector
-#       ports:
-#         - port: 16686
-#           protocol: TCP
-#         - port: 16685
-#           protocol: TCP
-#     # Kubernetes API (NetworkPolicy sees the endpoint IP after DNAT)
-#     - to:
-#         - ipBlock:
-#             cidr: 172.19.0.0/16   # kind node network (API server endpoint 172.19.0.2:6443)
-#       ports:
-#         - port: 6443
-#           protocol: TCP
-#     # Ollama on the host via the kind network gateway
-#     - to:
-#         - ipBlock:
-#             cidr: 172.19.0.1/32
-#       ports:
-#         - port: 11434
-#           protocol: TCP
+---
+# Prometheus: egress to scrape the agent's /metrics (ServiceMonitor in helm/incident-agent)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: monitoring-prometheus-scrape-incident-agent
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: incident-agent
+      ports:
+        - port: 8000
+          protocol: TCP
+
+# The agent's own default-deny and egress policies now live in
+# helm/incident-agent/templates/networkpolicy.yaml (Ollama / OpenRouter rules follow
+# llm.provider there).

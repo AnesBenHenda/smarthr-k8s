@@ -147,27 +147,25 @@ spec:
           protocol: UDP
 
 # ---------------------------------------------------------------------------
-# Placeholder for future incident-agent namespace
+# incident-agent: query Loki (agent chart: helm/incident-agent)
 # ---------------------------------------------------------------------------
-# When the incident-agent namespace is ready, add:
-#
-# ---
-# apiVersion: networking.k8s.io/v1
-# kind: NetworkPolicy
-# metadata:
-#   name: logging-allow-incident-agent-loki
-#   namespace: logging
-# spec:
-#   podSelector:
-#     matchLabels:
-#       app.kubernetes.io/name: loki
-#   policyTypes:
-#     - Ingress
-#   ingress:
-#     - from:
-#         - namespaceSelector:
-#             matchLabels:
-#               kubernetes.io/metadata.name: incident-agent
-#       ports:
-#         - port: 3100
-#           protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: logging-allow-incident-agent-loki
+  namespace: logging
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: loki
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: incident-agent
+      ports:
+        - port: 3100
+          protocol: TCP

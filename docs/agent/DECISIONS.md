@@ -36,6 +36,11 @@ Appendix A) or **proposed** (my choice, open for review).
 | D-33 | Corpus: 15 postmortems, 6 `origin: real` (incidents from this cluster's live setup) and 9 `origin: synthetic` | proposed | realistic hits for the agent; labelled so nobody mistakes synthetic ones for history |
 | D-34 | Past incidents are hints, not evidence: the tool output says so, the prompt says so, and report citations not returned by a search are dropped | proposed | G2 |
 | D-35 | Retrieval hit (golden case cites its expected postmortem) is reported but not part of the gate | proposed | gate stays as the PRD defines it |
+| D-36 | New `llm.provider: none` and it is the in-cluster default: alerts get raw-alert reports, nothing loads a model next to kind. Switching to `openrouter` (or `ollama` with kind stopped) is your call | proposed | D-22 conflicts with an in-cluster Ollama on 8 GB; OpenRouter needs a key you seed |
+| D-37 | `monitoring-extras-dev` tracks `feat/incident-agent` (TODO revert to main) so the activated incident-agent NetworkPolicies reach the cluster; the branch contains all of `feat/dev-observability` | proposed | agent-integration.md §7 says to activate the placeholders in `monitoring/dev/` |
+| D-38 | Vault role for ESO binds namespace `incident-agent` (not `dev`): ESO presents SA `incident-agent` from the agent namespace (resolves the D-25 TODO) | facts | ESO SecretStore `serviceAccountRef` is namespaced |
+| D-39 | Image: `python:3.12.13-slim-trixie` pinned by digest, deps from a hashed `requirements.txt` exported from `uv.lock` (test keeps them in sync), tag = short Git SHA, `make image` refuses a dirty tree; loaded with `kind load` (no registry) | proposed | conventions: pinned, never latest, traceable |
+| D-40 | Single replica, `Recreate` strategy: two pollers would investigate every alert twice | proposed | |
 
 ## User answers to Phase 0 questions (2026-11-26)
 
@@ -45,7 +50,7 @@ Appendix A) or **proposed** (my choice, open for review).
 | D-22 | Benchmark model `qwen3:4b` (text). Benchmarks run only with the kind cluster stopped, from recorded fixtures; development uses the fake LLM; `OLLAMA_KEEP_ALIVE=0` / `keep_alive: 0` on every request (closes Q-02) | user |
 | D-23 | Eval gate local only (`make eval`). A CI workflow for ruff, pytest and redaction tests (fake LLM) is added in Phase 4 (closes Q-03) | user |
 | D-24 | Log allow-list in config. Excluded by default: `smarthr-document`, `smarthr-employee`, `smarthr-recruitment`. `smarthr-auth` allowed with redaction (closes Q-04; replaces the PRD's "review employee/recruitment") | user |
-| D-25 | Vault: own path `secret/smarthr/agent`, policy `smarthr-agent-dev`, Kubernetes-auth role bound to SA `incident-agent`. Nothing is created before Phase 4, and only if OpenRouter is used (Ollama needs no secret) (closes Q-05; replaces the proposal in SEC-2). TODO(verify) in Phase 4: the role's bound namespace. Your answer says "in dev", but the agent's SA lives in namespace `incident-agent` | user |
+| D-25 | Vault: own path `secret/smarthr/agent`, policy `smarthr-agent-dev`, Kubernetes-auth role bound to SA `incident-agent`. Nothing is created before Phase 4, and only if OpenRouter is used (Ollama needs no secret) (closes Q-05; replaces the proposal in SEC-2). Resolved by D-38: bound namespace `incident-agent` | user |
 
 ## Open questions
 

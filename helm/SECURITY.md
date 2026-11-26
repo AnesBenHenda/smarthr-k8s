@@ -124,6 +124,17 @@ The Grafana admin password is **not stored in Git**. It must be provided via:
 
 The default chart password (`prom-operator`) must be rotated before exposing the Grafana ingress.
 
+### Incident agent (`incident-agent` namespace, dev only)
+
+| Control | Implementation |
+|---|---|
+| Read-only by construction | Every cluster client is GET-only in code (`incident-agent/agent/readonly.py`); a test fails on any write call |
+| RBAC | One `Role` in `dev`: get/list `pods`, `pods/log`, `events`. No ClusterRole, no `secrets`, no write verbs |
+| Pod hardening | uid/gid 1000, `runAsNonRoot`, `readOnlyRootFilesystem`, no privilege escalation, all capabilities dropped, `RuntimeDefault` seccomp; `/tmp` is a 64Mi `emptyDir` |
+| NetworkPolicy | Default-deny in `incident-agent`. Ingress: Prometheus scrape (:8000). Egress: DNS, Prometheus (:9090), Loki (:3100), Jaeger query (:16686), Kubernetes API (kind network :6443), and only the LLM endpoint of the chosen provider (host Ollama :11434 or public :443). `monitoring`, `logging` and `tracing` allow ingress from `incident-agent` on those ports, and Prometheus may scrape it |
+| Secrets | None for provider `none`/`ollama`. OpenRouter key from Vault `secret/smarthr/agent` via ESO, role `smarthr-agent-dev` bound to SA `incident-agent` |
+| Data to the LLM | Every tool result is redacted (emails, tokens, DB URLs, ids) before it reaches the model; logs of document, employee and recruitment services are excluded by default |
+
 ---
 
 ## What is not implemented
@@ -131,7 +142,7 @@ The default chart password (`prom-operator`) must be rotated before exposing the
 | Control | Reason |
 |---|---|
 | Per-service ServiceAccounts | All services have identical (zero) API permissions — a shared SA is sufficient |
-| RBAC Roles | No service communicates with the Kubernetes API |
+| RBAC Roles | No SmartHR service communicates with the Kubernetes API (the incident agent has its own read-only Role, above) |
 | mTLS between services | In-cluster traffic within the namespace is isolated by NetworkPolicy |
 | Image signing | Requires cluster-level admission tooling outside the scope of this chart |
 | cert-manager | Recommended for production TLS — a self-signed certificate is included for local development only |

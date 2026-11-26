@@ -1,0 +1,79 @@
+# Defaults for the incident agent. Only values-dev.yaml exists (dev only, Appendix A).
+
+image:
+  repository: incident-agent
+  # Git SHA of the source commit (never latest). Set per environment.
+  tag: ""
+  # Loaded into kind with `kind load docker-image`; no registry in dev.
+  pullPolicy: IfNotPresent
+
+serviceAccount:
+  name: incident-agent
+
+# Namespace the agent investigates. RBAC and config are pinned to it (FR-5).
+targetNamespace: dev
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi   # hard cap from CLAUDE.md; measured peak ~80Mi
+
+service:
+  port: 8000
+
+serviceMonitor:
+  enabled: true
+  interval: 30s
+
+networkPolicy:
+  enabled: true
+  # Kubernetes API: NetworkPolicy sees the endpoint after DNAT (172.19.0.2:6443 on kind).
+  apiServer:
+    cidr: 172.19.0.0/16
+    port: 6443
+  # Ollama on the host, reached through the kind network gateway.
+  ollama:
+    cidr: 172.19.0.1/32
+    port: 11434
+
+# Only needed for llm.provider openrouter (D-25). Ollama and "none" need no secret.
+externalSecret:
+  enabled: false
+  vaultServer: http://vault.vault.svc:8200
+  vaultMount: secret
+  vaultPath: smarthr/agent
+  vaultRole: smarthr-agent-dev
+  secretName: incident-agent-llm
+
+# Rendered into the agent's settings file (/etc/agent/settings.yaml); see
+# incident-agent/agent/config.py for every field.
+config:
+  llm:
+    provider: none
+    base_url: http://172.19.0.1:11434
+    model: qwen3:4b
+    keep_alive: 0
+    think: false
+    daily_request_cap: 0
+  endpoints:
+    prometheus_url: http://monitoring-prometheus.monitoring.svc:9090
+    loki_url: http://loki.logging.svc:3100
+    jaeger_url: http://jaeger-collector.tracing.svc:16686
+    kubernetes_url: https://kubernetes.default.svc
+    kubernetes_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+    kubernetes_ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+  poller:
+    enabled: true
+    interval_s: 30
+  retrieval:
+    enabled: true
+  output:
+    console: true
+    report_dir: /tmp/agent/reports
+    trace_dir: /tmp/agent/traces
+  server:
+    host: 0.0.0.0
+    port: 8000

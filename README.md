@@ -18,7 +18,8 @@ smarthr-k8s/
 │   ├── monitoring-extras-dev.yaml  # Plain manifests from monitoring/dev/ (wave 2)
 │   ├── loki-dev.yaml           # Loki (wave 1)
 │   ├── fluent-bit-dev.yaml     # Fluent Bit (wave 2)
-│   └── jaeger-dev.yaml         # Jaeger (wave 1)
+│   ├── jaeger-dev.yaml         # Jaeger (wave 1)
+│   └── agent-dev.yaml          # AI incident agent (helm/incident-agent)
 ├── monitoring/
 │   ├── values-dev.yaml         # kube-prometheus-stack values (Prometheus + Grafana)
 │   ├── loki-values-dev.yaml    # Loki SingleBinary values
@@ -34,7 +35,8 @@ smarthr-k8s/
 ├── docs/
 │   ├── observability-audit.md
 │   ├── observability-progress.md
-│   ├── agent-integration.md    # (Phase 5)
+│   ├── agent-integration.md    # Cluster facts and contract for the incident agent
+│   ├── agent/                  # Incident agent PRD, decisions, progress
 │   └── otel-followups.md       # App-side SDK changes required for tracing
 ├── k8s/                        # Raw Kubernetes manifests
 │   ├── namespace/
@@ -61,9 +63,11 @@ smarthr-k8s/
 │   │   ├── values-dev.yaml
 │   │   ├── values-stage.yaml
 │   │   └── values-prod.yaml
+│   ├── incident-agent/         # Helm chart for the AI incident agent (dev only)
 │   ├── README.md
 │   ├── SECURITY.md             # Security model documentation
 │   └── smarthr.crt             # Self-signed TLS cert (dev only, no sensitive data)
+├── incident-agent/             # Agent source (Python), evals, postmortem corpus, Dockerfile
 └── screenshots/                # Deployment verification screenshots
 ```
 
@@ -297,3 +301,64 @@ kube_pod_container_status_last_terminated_reason{namespace="dev",reason="OOMKill
 # Logs for a specific trace ID (once OTEL SDK is wired up)
 {namespace="dev"} | json | trace_id="<id>"
 ```
+
+---
+
+## AI Incident Agent (dev)
+
+A read-only triage agent in namespace `incident-agent`. It polls Prometheus
+(`/api/v1/alerts`) for firing `Smarthr*` alerts in `dev`, investigates with read-only tools
+(PromQL, pod status, events, Loki logs, Jaeger traces, postmortem search) and writes a
+report (console + `/tmp/agent/reports` in the pod). Details: `docs/agent/PRD.md`,
+`docs/agent/DECISIONS.md`, `docs/agent/progress.md`.
+
+| Piece | Where |
+|---|---|
+| Source, tests, evals, corpus | `incident-agent/` (`make test`, `make demo`, `make eval`) |
+| Image | `incident-agent:<git sha>`, built locally and loaded into kind (no registry) |
+| Chart | `helm/incident-agent` (`values-dev.yaml` only) |
+| Argo Application | `argo-server/agent-dev.yaml` -> namespace `incident-agent` |
+| Access | `Role` in `dev`: get/list `pods`, `pods/log`, `events`; nothing else |
+| Network | default-deny; egress DNS, Prometheus 9090, Loki 3100, Jaeger 16686, API 6443, plus the LLM endpoint for the chosen provider |
+
+**LLM provider.** `config.llm.provider` in `helm/incident-agent/values-dev.yaml`:
+`none` (default: no LLM, every alert gets a raw-alert report), `openrouter` (free models
+only; needs `externalSecret.enabled: true` and the Vault secret below), or `ollama` (host
+model; do not run it next to kind on an 8 GB laptop).
+
+**Build and load an image** (after committing `incident-agent/`):
+
+```bash
+cd incident-agent
+make image            # tags incident-agent:<short sha>; refuses a dirty tree
+make kind-load        # loads into the running nodes of kind cluster "smarthr"
+# then set image.tag in helm/incident-agent/values-dev.yaml, commit, push
+```
+
+**Vault secret (only for OpenRouter).** Placeholders only; run these yourself:
+
+```bash
+vault kv put secret/smarthr/agent OPENROUTER_API_KEY=<your-openrouter-key>
+vault policy write smarthr-agent-dev - <<'HCL'
+path "secret/data/smarthr/agent" { capabilities = ["read"] }
+HCL
+vault write auth/kubernetes/role/smarthr-agent-dev \
+  bound_service_account_names=incident-agent \
+  bound_service_account_namespaces=incident-agent \
+  policies=smarthr-agent-dev ttl=1h
+```
+
+**Check it**
+
+```bash
+kubectl get pods,svc,networkpolicy -n incident-agent
+kubectl logs -n incident-agent deploy/incident-agent --tail=50
+SA=system:serviceaccount:incident-agent:incident-agent
+kubectl auth can-i list pods -n dev --as=$SA        # yes
+kubectl auth can-i delete pods -n dev --as=$SA      # no
+kubectl auth can-i get secrets -n dev --as=$SA      # no
+kubectl port-forward -n incident-agent svc/incident-agent 8000:8000
+curl -X POST localhost:8000/alert -H 'Content-Type: application/json' \
+  -d '{"labels":{"alertname":"SmarthrPodNotReady","namespace":"dev","pod":"<pod>","app":"smarthr-auth"}}'
+```
+

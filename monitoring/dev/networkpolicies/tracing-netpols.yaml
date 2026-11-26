@@ -92,30 +92,28 @@ spec:
           protocol: TCP
 
 # ---------------------------------------------------------------------------
-# Placeholder for future incident-agent namespace
+# incident-agent: query Jaeger (agent chart: helm/incident-agent)
 # ---------------------------------------------------------------------------
-# When the incident-agent namespace is ready, add:
-#
-# ---
-# apiVersion: networking.k8s.io/v1
-# kind: NetworkPolicy
-# metadata:
-#   name: tracing-allow-incident-agent-jaeger
-#   namespace: tracing
-# spec:
-#   podSelector:
-#     matchLabels:
-#       app.kubernetes.io/name: jaeger  # pod label (chart 4.20.0); the Service is jaeger-collector
-#   policyTypes:
-#     - Ingress
-#   ingress:
-#     - from:
-#         - namespaceSelector:
-#             matchLabels:
-#               kubernetes.io/metadata.name: incident-agent
-#       ports:
-#         - port: 16686
-#           protocol: TCP
-#         # gRPC query API (jaeger.api_v3 / api_v2)
-#         - port: 16685
-#           protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tracing-allow-incident-agent-jaeger
+  namespace: tracing
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: jaeger  # pod label (chart 4.20.0); the Service is jaeger-collector
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: incident-agent
+      ports:
+        - port: 16686
+          protocol: TCP
+        # gRPC query API (jaeger.api_v3 / api_v2)
+        - port: 16685
+          protocol: TCP

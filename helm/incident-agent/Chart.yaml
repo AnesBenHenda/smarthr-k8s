@@ -1,0 +1,6 @@
+apiVersion: v2
+name: incident-agent
+description: Read-only AI incident triage agent for SmartHR dev
+version: 0.1.0
+appVersion: "0.1.0"
+type: application

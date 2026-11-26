@@ -48,6 +48,8 @@ image:
 	docker build -t incident-agent:$(TAG) .
 
 # Loads the image into the kind cluster named "smarthr" (context kind-smarthr).
+# KIND_NODES limits the load to running nodes (smarthr-worker2 is stopped).
 KIND_CLUSTER ?= smarthr
+KIND_NODES ?= smarthr-control-plane,smarthr-worker
 kind-load:
-	kind load docker-image incident-agent:$(TAG) --name $(KIND_CLUSTER)
+	kind load docker-image incident-agent:$(TAG) --name $(KIND_CLUSTER) $(if $(KIND_NODES),--nodes $(KIND_NODES))
