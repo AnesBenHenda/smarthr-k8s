@@ -1,0 +1,32 @@
+id: g07-operations-cpu-throttling
+title: very low CPU limit on operations
+scenario: 7
+alert:
+  labels: {alertname: SmarthrCPUThrottling, severity: warning, namespace: dev, app: smarthr-operations, pod: smarthr-operations-7cf9f9684d-6lnfm, container: operations}
+  annotations:
+    summary: Container operations in smarthr-operations-7cf9f9684d-6lnfm is CPU-throttled
+    description: 78% of CPU scheduling periods for container operations are throttled.
+tools:
+  query_prometheus:
+    - output: |
+        1 series for: rate(container_cpu_cfs_throttled_periods_total{namespace="dev",pod="smarthr-operations-7cf9f9684d-6lnfm"}[5m]) / rate(container_cpu_cfs_periods_total{namespace="dev",pod="smarthr-operations-7cf9f9684d-6lnfm"}[5m])
+        {container=operations,namespace=dev,pod=smarthr-operations-7cf9f9684d-6lnfm} value=0.78
+  get_pod_status:
+    - output: |
+        pod smarthr-operations-7cf9f9684d-6lnfm app=smarthr-operations phase=Running
+          container operations ready=True restarts=0 state=running limits={"cpu": "20m", "memory": "128Mi"} image=anesbhd/smarthr-operations:latest
+expected:
+  root_cause: [[cpu], [throttl, limit]]
+  fix: [[cpu], [limit]]
+  tools: [get_pod_status]
+fake_script:
+  - call: [{tool: get_pod_status, args: {pod: smarthr-operations-7cf9f9684d-6lnfm}}, {tool: query_prometheus, args: {query: 'rate(container_cpu_cfs_throttled_periods_total{namespace="dev",pod="smarthr-operations-7cf9f9684d-6lnfm"}[5m]) / rate(container_cpu_cfs_periods_total{namespace="dev",pod="smarthr-operations-7cf9f9684d-6lnfm"}[5m])'}}]
+  - final:
+      summary: The operations container is CPU-throttled 78% of the time.
+      probable_cause: The CPU limit of 20m is far too low for the service, so the kernel throttles it.
+      confidence: high
+      evidence:
+        - {tool: get_pod_status, finding: "limits cpu 20m"}
+        - {tool: query_prometheus, finding: "throttled periods ratio value=0.78"}
+      suggested_fix: Raise the operations CPU limit in helm/smarthr/values-dev.yaml (for example to 200m) and let ArgoCD sync.
+      postmortems: []

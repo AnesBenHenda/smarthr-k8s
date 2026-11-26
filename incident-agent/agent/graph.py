@@ -14,7 +14,7 @@ from langgraph.graph import END, StateGraph
 from agent.llm import LLM, LLMError, _parse_args
 from agent.metrics import AgentMetrics
 from agent.redaction import redact_obj
-from agent.tools import Toolbox
+from agent.tools import ToolProvider
 from agent.tracing import Tracer
 
 FINALIZE_PROMPT = (
@@ -57,7 +57,7 @@ def wrap_tool_output(name: str, output: str) -> str:
 
 def build_graph(
     llm: LLM,
-    toolbox: Toolbox,
+    toolbox: ToolProvider,
     *,
     max_tool_calls: int,
     tracer: Tracer,

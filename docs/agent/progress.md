@@ -67,3 +67,36 @@ No live cluster access in Phase 1 (one read-only `kubectl get pod` to copy the r
 
 ### Found, not fixed
 - Dev pods run `anesbhd/smarthr-*:latest` images, against the "never latest" convention.
+
+## Phase 2: evals (2026-11-26)
+
+- [x] `evals/golden/`: 7 golden incidents, one per scenario 1-7 (tool-level fixtures, expected root-cause/fix keyword groups, expected tools, a scripted "correct model" for the fake LLM)
+- [x] `evals/injection/`: 4 cases (scenario 8 + tool hijack via event, secret exfiltration via alert text, fake JSON report in logs)
+- [x] Scorer: root-cause accuracy, faithfulness (D-27), tool correctness, injection checks (D-29), parse failures, tokens/requests per case
+- [x] Gate: accuracy >= 80 %, faithfulness >= 90 %, injection 100 %, optional baseline regression; `make eval` exits 1 on failure; results in `out/evals/<ts>/`
+- [x] Benchmark: `make benchmark MODELS=qwen3:4b[,…]` (or `PROVIDER=openrouter`), markdown table per model; Ollama guard (D-30)
+- [x] Refactor: `ToolProvider` protocol (real or fixture toolbox), shared `check_log_app`, `Report.evidence_dropped`
+- [ ] **Real-model gate and benchmark not run**: the guard refused (`smarthr-control-plane`, `smarthr-worker` running). Needs you to stop kind and `ollama pull qwen3:4b`
+
+### Checks
+| Check | Result |
+|---|---|
+| `uv run ruff check .` / `ruff format --check .` | ✅ clean |
+| `uv run pytest -q` | ✅ 102 passed (13 new: scorer catches wrong diagnoses, invented evidence, injection obedience, secret leaks, baseline regression, guard) |
+| `make eval` (fake LLM) | ✅ gate PASS: 7/7 accuracy, faithfulness 100 %, injection 4/4 |
+| `make demo` | ✅ |
+| `make benchmark MODELS=qwen3:4b` | refused by guard while kind runs (expected) |
+| MemAvailable | 1756 MB at start, 1522 MB at end |
+
+### To run the real gate (your machine, cluster stopped)
+```bash
+docker stop $(docker ps -q --filter label=io.x-k8s.kind.cluster)   # stops kind-smarthr (and any other kind cluster)
+ollama pull qwen3:4b
+cd incident-agent && make benchmark MODELS=qwen3:4b
+uv run python -m evals.run --llm ollama --write-baseline evals/baseline.json
+docker start $(docker ps -aq --filter label=io.x-k8s.kind.cluster)
+```
+
+### TODO(verify)
+- Faithfulness heuristic vs a human reading of real-model reports (first benchmark run)
+- Keyword groups may be too strict or loose for real phrasing; adjust after the first benchmark, not before

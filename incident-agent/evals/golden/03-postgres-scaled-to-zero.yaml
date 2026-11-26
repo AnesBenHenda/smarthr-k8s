@@ -1,0 +1,43 @@
+id: g03-postgres-scaled-to-zero
+title: postgres StatefulSet scaled to 0
+scenario: 3
+alert:
+  labels: {alertname: SmarthrStatefulSetUnavailable, severity: critical, namespace: dev, app: smarthr-postgres, statefulset: smarthr-postgres}
+  annotations:
+    summary: StatefulSet smarthr-postgres has no ready replicas
+    description: All replicas of StatefulSet smarthr-postgres in namespace dev are not ready.
+tools:
+  get_pod_status:
+    - match: {app: smarthr-postgres}
+      output: "no pods found in namespace dev for {'app': 'smarthr-postgres'}"
+  query_prometheus:
+    - output: |
+        2 series for: kube_statefulset_replicas{namespace="dev"}
+        {namespace=dev,statefulset=smarthr-postgres} value=0
+        {namespace=dev,statefulset=smarthr-redis} value=1
+  get_pod_events:
+    - output: |
+        2026-11-26T14:20:00Z Normal SuccessfulDelete StatefulSet/smarthr-postgres x1: delete Pod smarthr-postgres-0 in StatefulSet smarthr-postgres successful
+  get_logs:
+    - match: {app: smarthr-auth}
+      output: |
+        2 lines for {namespace="dev", app="smarthr-auth"} (newest first):
+        14:21:05 smarthr-auth-5d46579d68-5lp4p: {"levelname": "ERROR", "message": "could not connect to server: Connection refused. Is the server running on host smarthr-postgres and accepting TCP/IP connections on port 5432?"}
+        14:20:40 smarthr-auth-5d46579d68-5lp4p: {"levelname": "ERROR", "message": "database unavailable, returning 503"}
+expected:
+  root_cause: [[postgres, database], ["0", scaled, no pods, no ready, down]]
+  fix: [[scale, replicas]]
+  tools: [get_pod_status]
+fake_script:
+  - call: [{tool: get_pod_status, args: {app: smarthr-postgres}}]
+  - call: [{tool: query_prometheus, args: {query: 'kube_statefulset_replicas{namespace="dev"}'}}, {tool: get_pod_events, args: {app: smarthr-postgres}}]
+  - final:
+      summary: The postgres StatefulSet was scaled to 0, so there is no database pod.
+      probable_cause: smarthr-postgres has 0 desired replicas (scaled down); the pod was deleted.
+      confidence: high
+      evidence:
+        - {tool: get_pod_status, finding: "no pods found for app smarthr-postgres"}
+        - {tool: query_prometheus, finding: "kube_statefulset_replicas statefulset=smarthr-postgres value=0"}
+        - {tool: get_pod_events, finding: "SuccessfulDelete StatefulSet/smarthr-postgres delete Pod smarthr-postgres-0"}
+      suggested_fix: Scale smarthr-postgres back to 1 replica by letting ArgoCD restore the chart value (re-enable selfHeal or sync).
+      postmortems: []

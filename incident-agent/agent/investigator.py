@@ -21,7 +21,7 @@ from agent.metrics import AgentMetrics
 from agent.models import Alert, Evidence, Report
 from agent.redaction import redact, redact_obj
 from agent.sinks import Sink
-from agent.tools import Toolbox
+from agent.tools import ToolProvider
 from agent.tracing import Tracer
 
 log = logging.getLogger(__name__)
@@ -83,6 +83,7 @@ def report_from_answer(
         "evidence": evidence,
         "suggested_fix": str(data.get("suggested_fix") or "").strip(),
         "postmortems": postmortems,
+        "evidence_dropped": dropped,
     }
     note = f"dropped {dropped} evidence item(s) without matching tool output" if dropped else ""
     return fields, note
@@ -120,7 +121,7 @@ class Investigator:
         self,
         settings: Settings,
         llm: LLM,
-        toolbox: Toolbox,
+        toolbox: ToolProvider,
         sinks: Sequence[Sink],
         metrics: AgentMetrics,
         tracer_factory: Callable[[str], Tracer],

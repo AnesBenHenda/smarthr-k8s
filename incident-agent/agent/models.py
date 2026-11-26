@@ -62,6 +62,8 @@ class Report(BaseModel):
     probable_cause: str
     confidence: Confidence
     evidence: list[Evidence] = Field(default_factory=list)
+    # Evidence items the model cited from tools it never called (G2); scored by evals.
+    evidence_dropped: int = 0
     suggested_fix: str = ""
     postmortems: list[str] = Field(default_factory=list)
     tool_calls: int = 0

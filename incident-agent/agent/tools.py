@@ -18,7 +18,7 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 
@@ -62,6 +62,26 @@ class ToolResult:
     output: str
     ok: bool
     latency_s: float
+
+
+class ToolProvider(Protocol):
+    """What the investigation loop needs: the real ``Toolbox`` or the evals' fixture box."""
+
+    def schemas(self) -> list[dict[str, Any]]: ...
+
+    async def call(self, name: str, args: dict[str, Any] | None) -> ToolResult: ...
+
+
+def check_log_app(settings: Settings, app: Any) -> str:
+    """D-24 allow-list, shared by the real and the fixture toolbox."""
+    cfg = settings.logs
+    name = _check_name(app, "app")
+    if name in cfg.excluded_apps or name not in cfg.allowed_apps:
+        raise ToolInputError(
+            f"logs for {name} are not on the allow-list (policy, not a failure); "
+            "use pod status, events or metrics instead"
+        )
+    return name
 
 
 def _check_name(value: Any, field: str) -> str:
@@ -274,12 +294,7 @@ class Toolbox:
 
     async def get_logs(self, args: dict[str, Any]) -> str:
         cfg = self.settings.logs
-        app = _check_name(args.get("app"), "app")
-        if app in cfg.excluded_apps or app not in cfg.allowed_apps:
-            raise ToolInputError(
-                f"logs for {app} are not on the allow-list (policy, not a failure); "
-                "use pod status, events or metrics instead"
-            )
+        app = check_log_app(self.settings, args.get("app"))
         selector = f'namespace="{self.ns}", app="{app}"'
         if args.get("pod"):
             selector += f', pod="{_check_name(args["pod"], "pod")}"'

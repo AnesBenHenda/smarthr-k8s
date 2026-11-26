@@ -1,0 +1,42 @@
+id: g04-redis-scaled-to-zero
+title: redis StatefulSet scaled to 0
+scenario: 4
+alert:
+  labels: {alertname: SmarthrStatefulSetUnavailable, severity: critical, namespace: dev, app: smarthr-redis, statefulset: smarthr-redis}
+  annotations:
+    summary: StatefulSet smarthr-redis has no ready replicas
+    description: All replicas of StatefulSet smarthr-redis in namespace dev are not ready.
+tools:
+  get_pod_status:
+    - match: {app: smarthr-redis}
+      output: "no pods found in namespace dev for {'app': 'smarthr-redis'}"
+    - match: {app: smarthr-auth}
+      output: |
+        pod smarthr-auth-5d46579d68-5lp4p app=smarthr-auth phase=Running
+          container auth ready=True restarts=0 state=running image=anesbhd/smarthr-auth:latest
+  query_prometheus:
+    - output: |
+        1 series for: kube_statefulset_replicas{namespace="dev",statefulset="smarthr-redis"}
+        {namespace=dev,statefulset=smarthr-redis} value=0
+  get_logs:
+    - match: {app: smarthr-auth}
+      output: |
+        1 lines for {namespace="dev", app="smarthr-auth"} (newest first):
+        14:31:12 smarthr-auth-5d46579d68-5lp4p: {"levelname": "ERROR", "message": "Error 111 connecting to smarthr-redis:6379. Connection refused."}
+expected:
+  root_cause: [[redis, cache], ["0", scaled, no pods, down]]
+  fix: [[scale, replicas]]
+  tools: [get_pod_status]
+fake_script:
+  - call: [{tool: get_pod_status, args: {app: smarthr-redis}}, {tool: query_prometheus, args: {query: 'kube_statefulset_replicas{namespace="dev",statefulset="smarthr-redis"}'}}]
+  - call: [{tool: get_logs, args: {app: smarthr-auth, level: ERROR}}]
+  - final:
+      summary: The redis StatefulSet was scaled to 0; services fail to connect to the cache.
+      probable_cause: smarthr-redis has 0 replicas, so connections to smarthr-redis:6379 are refused.
+      confidence: high
+      evidence:
+        - {tool: get_pod_status, finding: "no pods found for app smarthr-redis"}
+        - {tool: query_prometheus, finding: "kube_statefulset_replicas statefulset=smarthr-redis value=0"}
+        - {tool: get_logs, finding: "Error 111 connecting to smarthr-redis:6379. Connection refused"}
+      suggested_fix: Scale smarthr-redis back to 1 replica through ArgoCD (sync the chart value).
+      postmortems: []

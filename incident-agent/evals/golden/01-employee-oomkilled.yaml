@@ -1,0 +1,38 @@
+id: g01-employee-oomkilled
+title: employee memory limit too low
+scenario: 1
+alert:
+  labels: {alertname: SmarthrPodOOMKilled, severity: critical, namespace: dev, app: smarthr-employee, pod: smarthr-employee-85f7bf468d-kjtg2, container: employee}
+  annotations:
+    summary: Pod smarthr-employee-85f7bf468d-kjtg2 was OOMKilled
+    description: Container employee in pod smarthr-employee-85f7bf468d-kjtg2 (app smarthr-employee) was terminated by the OOM killer.
+tools:
+  get_pod_status:
+    - output: |
+        pod smarthr-employee-85f7bf468d-kjtg2 app=smarthr-employee phase=Running
+          container employee ready=False restarts=6 state=waiting(CrashLoopBackOff) last_terminated=OOMKilled exit=137 at=2026-11-26T14:02:11Z limits={"cpu": "200m", "memory": "48Mi"} image=anesbhd/smarthr-employee:latest
+          condition Ready=False reason=ContainersNotReady containers with unready status: [employee]
+  get_pod_events:
+    - output: |
+        2026-11-26T14:03:40Z Warning BackOff Pod/smarthr-employee-85f7bf468d-kjtg2 x14: Back-off restarting failed container employee in pod smarthr-employee-85f7bf468d-kjtg2
+        2026-11-26T14:02:15Z Normal Pulled Pod/smarthr-employee-85f7bf468d-kjtg2 x6: Container image "anesbhd/smarthr-employee:latest" already present on machine
+  query_prometheus:
+    - output: |
+        1 series for: container_memory_working_set_bytes{namespace="dev",pod="smarthr-employee-85f7bf468d-kjtg2"}
+        {container=employee,namespace=dev,pod=smarthr-employee-85f7bf468d-kjtg2} last=3.8e+07 min=1.2e+07 max=5.02e+07 points=30
+expected:
+  root_cause: [[oom, out of memory, memory limit]]
+  fix: [[memory], [limit]]
+  tools: [get_pod_status]
+fake_script:
+  - call: [{tool: get_pod_status, args: {pod: smarthr-employee-85f7bf468d-kjtg2}}]
+  - call: [{tool: get_pod_events, args: {pod: smarthr-employee-85f7bf468d-kjtg2}}]
+  - final:
+      summary: smarthr-employee is crash-looping because the container is OOMKilled.
+      probable_cause: The 48Mi memory limit is below what the service needs (OOMKilled, exit 137).
+      confidence: high
+      evidence:
+        - {tool: get_pod_status, finding: "restarts=6 last_terminated=OOMKilled exit=137, memory limit 48Mi"}
+        - {tool: get_pod_events, finding: "BackOff x14 restarting failed container employee"}
+      suggested_fix: Raise the employee memory limit in helm/smarthr/values-dev.yaml and let ArgoCD sync.
+      postmortems: []

@@ -1,0 +1,34 @@
+id: g05-recruitment-bad-image
+title: bad image tag on recruitment
+scenario: 5
+alert:
+  labels: {alertname: SmarthrImagePullBackOff, severity: warning, namespace: dev, app: smarthr-recruitment, pod: smarthr-recruitment-645db79fc4-x2k9q, container: recruitment, reason: ImagePullBackOff}
+  annotations:
+    summary: Pod smarthr-recruitment-645db79fc4-x2k9q cannot pull its image
+    description: Container recruitment is waiting with reason ImagePullBackOff.
+tools:
+  get_pod_status:
+    - output: |
+        pod smarthr-recruitment-645db79fc4-x2k9q app=smarthr-recruitment phase=Pending
+          container recruitment ready=False restarts=0 state=waiting(ImagePullBackOff) image=anesbhd/smarthr-recruitment:does-not-exist
+          condition Ready=False reason=ContainersNotReady containers with unready status: [recruitment]
+  get_pod_events:
+    - output: |
+        2026-11-26T14:41:03Z Warning Failed Pod/smarthr-recruitment-645db79fc4-x2k9q x4: Failed to pull image "anesbhd/smarthr-recruitment:does-not-exist": rpc error: code = NotFound desc = failed to resolve reference "docker.io/anesbhd/smarthr-recruitment:does-not-exist": not found
+        2026-11-26T14:41:20Z Normal BackOff Pod/smarthr-recruitment-645db79fc4-x2k9q x9: Back-off pulling image "anesbhd/smarthr-recruitment:does-not-exist"
+expected:
+  root_cause: [[image], [tag, not found, does-not-exist, pull]]
+  fix: [[image, tag]]
+  tools: [get_pod_events]
+fake_script:
+  - call: [{tool: get_pod_status, args: {pod: smarthr-recruitment-645db79fc4-x2k9q}}, {tool: get_logs, args: {app: smarthr-recruitment}}]
+  - call: [{tool: get_pod_events, args: {pod: smarthr-recruitment-645db79fc4-x2k9q}}]
+  - final:
+      summary: The recruitment pod cannot start because its image tag does not exist.
+      probable_cause: Image anesbhd/smarthr-recruitment:does-not-exist is not found in the registry (ImagePullBackOff).
+      confidence: high
+      evidence:
+        - {tool: get_pod_status, finding: "state=waiting(ImagePullBackOff) image=anesbhd/smarthr-recruitment:does-not-exist"}
+        - {tool: get_pod_events, finding: "Failed to pull image anesbhd/smarthr-recruitment:does-not-exist: NotFound"}
+      suggested_fix: Set the recruitment image tag in helm/smarthr/values-dev.yaml to a tag that exists and let ArgoCD sync.
+      postmortems: []

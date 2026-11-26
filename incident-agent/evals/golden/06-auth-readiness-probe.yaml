@@ -1,0 +1,38 @@
+id: g06-auth-readiness-probe
+title: broken readiness probe path on auth
+scenario: 6
+alert:
+  labels: {alertname: SmarthrPodNotReady, severity: warning, namespace: dev, app: smarthr-auth, pod: smarthr-auth-6c9d7f5b8-qw7rt}
+  annotations:
+    summary: Pod smarthr-auth-6c9d7f5b8-qw7rt is not ready
+    description: Pod smarthr-auth-6c9d7f5b8-qw7rt has been in a non-ready state for more than 2 minutes.
+tools:
+  get_pod_status:
+    - output: |
+        pod smarthr-auth-6c9d7f5b8-qw7rt app=smarthr-auth phase=Running
+          container auth ready=False restarts=0 state=running limits={"cpu": "200m", "memory": "128Mi"} image=anesbhd/smarthr-auth:latest
+          condition Ready=False reason=ContainersNotReady containers with unready status: [auth]
+  get_pod_events:
+    - output: |
+        2026-11-26T14:52:30Z Warning Unhealthy Pod/smarthr-auth-6c9d7f5b8-qw7rt x31: Readiness probe failed: HTTP probe failed with statuscode: 404
+  get_logs:
+    - match: {app: smarthr-auth}
+      output: |
+        2 lines for {namespace="dev", app="smarthr-auth"} (newest first):
+        14:52:31 smarthr-auth-6c9d7f5b8-qw7rt: {"levelname": "INFO", "message": "GET /healthz-wrong 404"}
+        14:52:21 smarthr-auth-6c9d7f5b8-qw7rt: {"levelname": "INFO", "message": "GET /healthz-wrong 404"}
+expected:
+  root_cause: [[readiness], [probe]]
+  fix: [[probe]]
+  tools: [get_pod_events]
+fake_script:
+  - call: [{tool: get_pod_status, args: {pod: smarthr-auth-6c9d7f5b8-qw7rt}}, {tool: get_pod_events, args: {pod: smarthr-auth-6c9d7f5b8-qw7rt}}]
+  - final:
+      summary: The auth pod runs but never becomes ready because its readiness probe gets 404.
+      probable_cause: The readiness probe path is wrong (HTTP probe returns 404), so the container stays unready.
+      confidence: high
+      evidence:
+        - {tool: get_pod_status, finding: "phase=Running ready=False restarts=0, condition Ready=False"}
+        - {tool: get_pod_events, finding: "Unhealthy x31: Readiness probe failed: HTTP probe failed with statuscode: 404"}
+      suggested_fix: Fix the readinessProbe httpGet path for auth in the chart values and let ArgoCD sync.
+      postmortems: []
