@@ -1,4 +1,5 @@
-{{- if .Values.postgres.enabled }}
+{{- if and .Values.postgres.enabled (ne (.Values.postgres.kind | default "Deployment") "StatefulSet") }}
+{{- /* StatefulSet mode uses volumeClaimTemplates instead — skip this PVC. */}}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

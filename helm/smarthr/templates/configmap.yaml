@@ -19,3 +19,8 @@ data:
   SMTP_PORT: {{ .Values.config.smtpPort | quote }}
   SMTP_USERNAME: {{ .Values.config.smtpUsername | quote }}
   MAIL_DEFAULT_SENDER: {{ .Values.config.mailDefaultSender | quote }}
+  {{- if .Values.otel.enabled }}
+  OTEL_EXPORTER_OTLP_ENDPOINT: {{ .Values.otel.endpoint | quote }}
+  OTEL_TRACES_SAMPLER: {{ .Values.otel.sampler | quote }}
+  OTEL_TRACES_SAMPLER_ARG: {{ .Values.otel.samplerArg | quote }}
+  {{- end }}

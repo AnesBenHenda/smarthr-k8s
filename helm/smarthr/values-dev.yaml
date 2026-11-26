@@ -20,7 +20,72 @@ services:
     replicas: 1
   frontend:
     replicas: 1
+
 ingress:
   host: dev.smarthr.example.com
+  # Override the default apiPaths to remove the /metrics route from the public
+  # ingress. Prometheus scrapes /metrics directly in-cluster; exposing it via
+  # the ingress creates an unauthenticated public endpoint (Q4 answer).
+  apiPaths:
+    - path: /api/auth
+      service: auth
+      port: 5000
+    - path: /api/employees
+      service: employee
+      port: 5000
+    - path: /api/departments
+      service: employee
+      port: 5000
+    - path: /api/leave
+      service: operations
+      port: 5000
+    - path: /api/attendance
+      service: operations
+      port: 5000
+    - path: /api/recruitment
+      service: recruitment
+      port: 5000
+    - path: /api/documents
+      service: document
+      port: 5000
+    - path: /api/announcements
+      service: document
+      port: 5000
+    - path: /api/dashboard
+      service: dashboard
+      port: 5000
+    - path: /health
+      service: dashboard
+      port: 5000
+    - path: /ready
+      service: dashboard
+      port: 5000
+    # /metrics intentionally removed: scraped in-cluster by Prometheus only.
+
+otel:
+  enabled: true
+  endpoint: "http://jaeger-collector.tracing.svc:4318"
+  sampler: "parentbased_traceidratio"
+  samplerArg: "1.0"
+  # Services with OTEL instrumentation enabled initially (Phase 3).
+  # Add more services here once their OTEL SDK setup is complete (see docs/otel-followups.md).
+  services:
+    - auth
+    - employee
+    - operations
+
 autoscaling:
+  enabled: false
+
+# Dev uses StatefulSets for postgres and redis (stable pod identity, ordered lifecycle).
+# Stage/prod keep the default Deployment to avoid a migration with live data.
+postgres:
+  kind: StatefulSet
+
+redis:
+  kind: StatefulSet
+
+# ESO replaces Vault Agent sidecars in dev to save ~512 Mi of limit budget.
+# Requires eso-dev.yaml + monitoring/dev/eso/ to be synced first.
+vaultAgent:
   enabled: false

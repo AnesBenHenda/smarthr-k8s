@@ -50,6 +50,11 @@ document:
 postgres:
   enabled: true
   storage: 8Gi
+  # kind: Deployment (default, used by stage/prod) or StatefulSet (dev override).
+  # StatefulSet uses volumeClaimTemplates and a headless service; Deployment uses
+  # the separate postgres-pvc.yaml template. Stage/prod render is unaffected by
+  # the default value here.
+  kind: Deployment
   resources:
     requests:
       cpu: 100m
@@ -60,6 +65,8 @@ postgres:
 
 redis:
   enabled: true
+  # kind: Deployment (default) or StatefulSet (dev override).
+  kind: Deployment
   resources:
     requests:
       cpu: 100m
@@ -67,6 +74,13 @@ redis:
     limits:
       cpu: 250m
       memory: 256Mi
+
+# vaultAgent.enabled: true  — Vault Agent sidecar injection (default; stage/prod).
+# vaultAgent.enabled: false — Use ESO-synced Kubernetes Secret instead (dev).
+#   Requires monitoring/dev/eso/secretstore.yaml + externalsecret.yaml to be applied first.
+#   Removes per-pod vault-agent init+sidecar (~64 Mi per pod × 8 pods = 512 Mi saved).
+vaultAgent:
+  enabled: true
 
 
 
@@ -197,6 +211,15 @@ ingress:
     - path: /metrics
       service: dashboard
       port: 5000
+
+otel:
+  # OpenTelemetry tracing. Disabled by default; enabled per-environment via values-dev.yaml.
+  # Stage/prod render is unaffected when this is false.
+  enabled: false
+  endpoint: ""
+  sampler: ""
+  samplerArg: ""
+  services: []
 
 autoscaling:
   enabled: false

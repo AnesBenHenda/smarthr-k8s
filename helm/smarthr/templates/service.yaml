@@ -11,6 +11,22 @@ spec:
   ports:
     - port: 5432
       targetPort: 5432
+{{- if eq (.Values.postgres.kind | default "Deployment") "StatefulSet" }}
+---
+# Headless service required by the StatefulSet for stable DNS per-pod identity.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-postgres-headless
+  namespace: {{ .Values.global.namespace }}
+spec:
+  clusterIP: None
+  selector:
+    app: {{ .Release.Name }}-postgres
+  ports:
+    - port: 5432
+      targetPort: 5432
+{{- end }}
 {{- end }}
 {{- if .Values.redis.enabled }}
 ---
@@ -25,6 +41,21 @@ spec:
   ports:
     - port: 6379
       targetPort: 6379
+{{- if eq (.Values.redis.kind | default "Deployment") "StatefulSet" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-redis-headless
+  namespace: {{ .Values.global.namespace }}
+spec:
+  clusterIP: None
+  selector:
+    app: {{ .Release.Name }}-redis
+  ports:
+    - port: 6379
+      targetPort: 6379
+{{- end }}
 {{- end }}
 {{- range $name, $svc := .Values.services }}
 {{- if $svc.enabled }}

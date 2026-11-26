@@ -10,7 +10,7 @@ spec:
 
   source:
     repoURL: https://github.com/AnesBenHenda/smarthr-k8s.git
-    targetRevision: main
+    targetRevision: feat/dev-observability  # TODO: revert to main before merge
     path: helm/smarthr
     helm:
       valueFiles:

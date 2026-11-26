@@ -1,5 +1,87 @@
+{{/* ----------------------------------------------------------------
+  Postgres — StatefulSet (dev) or Deployment (stage/prod)
+  Controlled by: postgres.kind (default: "Deployment")
+---------------------------------------------------------------- */}}
 {{- if .Values.postgres.enabled }}
+{{- if eq (.Values.postgres.kind | default "Deployment") "StatefulSet" }}
 ---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}-postgres
+  namespace: {{ .Values.global.namespace }}
+spec:
+  serviceName: {{ .Release.Name }}-postgres-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      app: {{ .Release.Name }}-postgres
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app: {{ .Release.Name }}-postgres
+      {{- if .Values.vaultAgent.enabled }}
+      annotations:
+        vault.hashicorp.com/agent-inject: "true"
+        vault.hashicorp.com/role: "smarthr-{{ .Values.global.namespace }}"
+        vault.hashicorp.com/agent-inject-secret-config: "secret/data/smarthr/{{ .Values.global.namespace }}"
+        vault.hashicorp.com/agent-limits-cpu: "100m"
+        vault.hashicorp.com/agent-limits-mem: "64Mi"
+        vault.hashicorp.com/agent-requests-cpu: "25m"
+        vault.hashicorp.com/agent-requests-mem: "32Mi"
+        vault.hashicorp.com/agent-inject-template-config: |
+          {{`{{- with secret "secret/data/smarthr/`}}{{ .Values.global.namespace }}{{`" -}}`}}
+          export DATABASE_URL="postgresql://{{ .Values.config.postgresUser }}:{{`{{ .Data.data.POSTGRES_PASSWORD }}`}}@{{ .Release.Name }}-postgres:5432/{{ .Values.config.postgresDb }}"
+          export JWT_SECRET="{{`{{ .Data.data.JWT_SECRET_KEY }}`}}"
+          export SECRET_KEY="{{`{{ .Data.data.SECRET_KEY }}`}}"
+          export POSTGRES_PASSWORD="{{`{{ .Data.data.POSTGRES_PASSWORD }}`}}"
+          {{`{{- end -}}`}}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: {{ .Values.vaultAgent.enabled }}
+      serviceAccountName: {{ .Release.Name }}-sa
+      containers:
+        - name: postgres
+          image: {{ .Values.images.postgres }}:16-alpine
+          {{- if .Values.vaultAgent.enabled }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - . /vault/secrets/config && exec docker-entrypoint.sh postgres
+          {{- end }}
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: {{ .Values.config.postgresDb | quote }}
+            - name: POSTGRES_USER
+              value: {{ .Values.config.postgresUser | quote }}
+            {{- if not .Values.vaultAgent.enabled }}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: smarthr-vault-secrets
+                  key: POSTGRES_PASSWORD
+            {{- end }}
+          volumeMounts:
+            - name: postgres-data
+              mountPath: /var/lib/postgresql/data
+          resources:
+            {{- toYaml .Values.postgres.resources | nindent 12 }}
+  volumeClaimTemplates:
+    - metadata:
+        name: postgres-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ .Values.postgres.storage }}
+        storageClassName: standard
+
+{{- else }}
+---
+{{/* Deployment path — kept byte-identical to the original for stage/prod. */}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -65,8 +147,56 @@ spec:
           persistentVolumeClaim:
             claimName: smarthr-postgres-data
 {{- end }}
+{{- end }}
+
+{{/* ----------------------------------------------------------------
+  Redis — StatefulSet (dev) or Deployment (stage/prod)
+  Redis is intentionally ephemeral in dev (no volumeClaimTemplates).
+  StatefulSet gives stable pod identity (smarthr-redis-0) which is
+  useful for the SmarthrStatefulSetUnavailable alert.
+---------------------------------------------------------------- */}}
 {{- if .Values.redis.enabled }}
+{{- if eq (.Values.redis.kind | default "Deployment") "StatefulSet" }}
 ---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}-redis
+  namespace: {{ .Values.global.namespace }}
+spec:
+  serviceName: {{ .Release.Name }}-redis-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      app: {{ .Release.Name }}-redis
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app: {{ .Release.Name }}-redis
+    spec:
+      automountServiceAccountToken: false
+      serviceAccountName: {{ .Release.Name }}-sa
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        fsGroup: 999
+      containers:
+        - name: redis
+          image: {{ .Values.images.redis }}:7-alpine
+          ports:
+            - containerPort: 6379
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.redis.resources | nindent 12 }}
+
+{{- else }}
+---
+{{/* Deployment path — kept byte-identical to the original for stage/prod. */}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -102,6 +232,13 @@ spec:
           resources:
             {{- toYaml .Values.redis.resources | nindent 12 }}
 {{- end }}
+{{- end }}
+
+{{/* ----------------------------------------------------------------
+  Application services loop
+  vaultAgent.enabled: true  → Vault Agent sidecar (stage/prod default)
+  vaultAgent.enabled: false → ESO-synced Kubernetes Secret (dev)
+---------------------------------------------------------------- */}}
 {{- range $name, $svc := .Values.services }}
 {{- if $svc.enabled }}
 ---
@@ -120,6 +257,7 @@ spec:
       labels:
         app: {{ $.Release.Name }}-{{ $name }}
         app.kubernetes.io/component: {{ if eq $name "frontend" }}frontend{{ else }}backend{{ end }}
+      {{- if $.Values.vaultAgent.enabled }}
       annotations:
         vault.hashicorp.com/agent-inject: "true"
         vault.hashicorp.com/role: "smarthr-{{ $.Values.global.namespace }}"
@@ -137,8 +275,9 @@ spec:
           export SECRET_KEY="{{`{{ .Data.data.SECRET_KEY }}`}}"
           export POSTGRES_PASSWORD="{{`{{ .Data.data.POSTGRES_PASSWORD }}`}}"
           {{`{{- end -}}`}}
+      {{- end }}
     spec:
-      automountServiceAccountToken: true
+      automountServiceAccountToken: {{ $.Values.vaultAgent.enabled }}
       serviceAccountName: {{ $.Release.Name }}-sa
       securityContext:
         runAsNonRoot: true
@@ -148,6 +287,7 @@ spec:
         - name: {{ $name }}
           image: {{ $.Values.global.imageRegistry }}/{{ index $.Values.images $name }}:{{ $.Values.global.imageTag }}
           imagePullPolicy: IfNotPresent
+          {{- if $.Values.vaultAgent.enabled }}
           # All backend services (dashboard, document, employee, operations,
           # recruitment, and presumed auth) run the same
           # `gunicorn --bind 0.0.0.0:5000 --workers 2 wsgi:app` per their
@@ -161,11 +301,27 @@ spec:
             {{- else }}
             - . /vault/secrets/config && exec gunicorn --bind 0.0.0.0:5000 --workers 2 wsgi:app
             {{- end }}
+          {{- else }}
+          {{- if eq $name "frontend" }}
+          command: ["nginx", "-g", "daemon off;"]
+          {{- else }}
+          command: ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "2", "wsgi:app"]
+          {{- end }}
+          {{- end }}
           ports:
             - containerPort: {{ $svc.targetPort }}
+          {{- if and $.Values.otel.enabled (has $name $.Values.otel.services) }}
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: {{ $name }}
+          {{- end }}
           envFrom:
             - configMapRef:
                 name: {{ $.Release.Name }}-config
+            {{- if not $.Values.vaultAgent.enabled }}
+            - secretRef:
+                name: smarthr-vault-secrets
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
