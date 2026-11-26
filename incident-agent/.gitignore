@@ -4,3 +4,8 @@ __pycache__/
 .ruff_cache/
 out/
 *.local.env
+
+# Raw key files (use agent.local.env / Vault instead; never commit)
+openrouter_key
+*_key
+*.key
