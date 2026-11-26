@@ -34,7 +34,8 @@ spec:
               cpu: 25m
               memory: 16Mi
             limits:
-              cpu: 50m
+              # 50m was throttled ~58% on each 30s scrape (kind, 2026-11-26).
+              cpu: 150m
               memory: 32Mi
           securityContext:
             allowPrivilegeEscalation: false
