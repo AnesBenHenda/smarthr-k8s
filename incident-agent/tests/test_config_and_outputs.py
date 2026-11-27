@@ -115,3 +115,48 @@ def test_requirements_match_lock() -> None:
     ).stdout
     body = lambda t: [ln for ln in t.splitlines() if not ln.startswith("#")]  # noqa: E731
     assert body(out) == body((AGENT_ROOT / "requirements.txt").read_text())
+
+
+async def test_openrouter_retries_429_then_succeeds() -> None:
+    import httpx
+
+    from agent.llm import OpenRouterLLM
+
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(429, json={"error": {"message": "rate limited"}})
+        return httpx.Response(
+            200,
+            json={
+                "model": "a/b:free",
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 1},
+            },
+        )
+
+    cfg = LLMConfig(provider="openrouter", model="a/b:free")
+    client = httpx.AsyncClient(base_url="https://x", transport=httpx.MockTransport(handler))
+    llm = OpenRouterLLM(cfg, client=client, api_key="test")
+    llm.retry_delays_s = (0.0, 0.0)
+    resp = await llm.chat([{"role": "user", "content": "hi"}], [])
+    assert resp.content == "ok" and calls["n"] == 2
+
+
+async def test_openrouter_gives_up_after_retries() -> None:
+    import httpx
+
+    from agent.llm import OpenRouterLLM
+
+    client = httpx.AsyncClient(
+        base_url="https://x",
+        transport=httpx.MockTransport(lambda r: httpx.Response(429, json={"error": {}})),
+    )
+    llm = OpenRouterLLM(
+        LLMConfig(provider="openrouter", model="a/b:free"), client=client, api_key="t"
+    )
+    llm.retry_delays_s = (0.0, 0.0)
+    with pytest.raises(LLMError):
+        await llm.chat([{"role": "user", "content": "hi"}], [])

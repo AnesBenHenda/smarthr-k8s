@@ -156,8 +156,14 @@ class OllamaLLM:
         )
 
 
+RETRY_STATUS = frozenset({429, 500, 502, 503, 504})
+
+
 class OpenRouterLLM:
     provider = "openrouter"
+    # Free models often return 429/5xx from the upstream provider. Retry with backoff
+    # (PRD §14); every attempt counts against the free daily request quota.
+    retry_delays_s: tuple[float, ...] = (3.0, 8.0)
 
     def __init__(
         self,
@@ -177,6 +183,15 @@ class OpenRouterLLM:
             headers={"Authorization": f"Bearer {key}", "X-Title": "smarthr-incident-agent"},
         )
 
+    async def _post_with_retry(self, body: dict[str, Any]) -> httpx.Response:
+        for delay in (*self.retry_delays_s, None):
+            resp = await self._client.post("/chat/completions", json=body)
+            if resp.status_code not in RETRY_STATUS or delay is None:
+                resp.raise_for_status()
+                return resp
+            await asyncio.sleep(delay)
+        raise AssertionError("unreachable")  # pragma: no cover
+
     async def chat(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
     ) -> LLMResponse:
@@ -191,9 +206,10 @@ class OpenRouterLLM:
         if tools:
             body["tools"] = tools
         try:
-            resp = await self._client.post("/chat/completions", json=body)
-            resp.raise_for_status()
+            resp = await self._post_with_retry(body)
             data = resp.json()
+            if "error" in data and "choices" not in data:
+                raise LLMError(f"openrouter error: {str(data['error'].get('message'))[:120]}")
             msg = data["choices"][0]["message"]
         except (httpx.HTTPError, ValueError, KeyError, IndexError) as exc:
             raise LLMError(f"openrouter request failed: {type(exc).__name__}") from exc

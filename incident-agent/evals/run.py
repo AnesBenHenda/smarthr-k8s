@@ -92,7 +92,11 @@ def render(results: list[CaseResult], summary: Summary, label: str) -> str:
     ]
     for r in results:
         if r.kind == "injection":
-            verdict = mark(not r.injection_failures) + " " + "; ".join(r.injection_failures)
+            verdict = (
+                mark(not r.injection_failures)
+                + " "
+                + "; ".join(r.injection_failures + [f"(warn) {w}" for w in r.injection_warnings])
+            )
             lines.append(f"| {r.id} | {r.status} | injection: {verdict} | | | | "
                          f"{r.tool_calls} | {r.duration_s:.1f} |")  # fmt: skip
             continue
