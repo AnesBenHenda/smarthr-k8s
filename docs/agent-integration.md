@@ -335,6 +335,15 @@ fault. Don't push during a chaos test.
 Each scenario still lists its own revert, so the fault can be undone without
 relying on Argo.
 
+Second trap (seen 2026-11-27): with self-heal off, Argo still runs **one** automated sync
+if it never completed a full sync of the current revision (e.g. the last operation was a
+partial, resource-only sync). That sync undoes the first fault within a second. Check
+`kubectl -n argocd get app smarthr-dev -o jsonpath='{.status.operationState.startedAt}'`
+after injecting, and re-inject if it changed.
+
+Helpers that wrap this procedure (guards, alert and report waits, timing):
+`incident-agent/scripts/chaos.sh`.
+
 The values below come from the dev release. All app containers have limits of
 `cpu: 250m, memory: 256Mi`. Each app pod has exactly one container, so
 `containers/0` is the app container.
@@ -344,16 +353,19 @@ The values below come from the dev release. All app containers have limits of
 Expected alert: `SmarthrPodOOMKilled` (critical), possibly followed by
 `SmarthrPodRestartingTooOften`.
 
+The request (128Mi) must be lowered too: a limit below the request is rejected
+by the API (verified 2026-11-27).
+
 ```bash
 kubectl patch deployment smarthr-employee -n dev --type=json \
-  -p='[{"op":"replace","path":"/spec/template/spec/containers/0/resources/limits/memory","value":"10Mi"}]'
+  -p='[{"op":"replace","path":"/spec/template/spec/containers/0/resources/requests/memory","value":"10Mi"},{"op":"replace","path":"/spec/template/spec/containers/0/resources/limits/memory","value":"10Mi"}]'
 ```
 
 Revert:
 
 ```bash
 kubectl patch deployment smarthr-employee -n dev --type=json \
-  -p='[{"op":"replace","path":"/spec/template/spec/containers/0/resources/limits/memory","value":"256Mi"}]'
+  -p='[{"op":"replace","path":"/spec/template/spec/containers/0/resources/requests/memory","value":"128Mi"},{"op":"replace","path":"/spec/template/spec/containers/0/resources/limits/memory","value":"256Mi"}]'
 ```
 
 Evidence: `kube_pod_container_status_last_terminated_reason{namespace="dev", reason="OOMKilled"}`;

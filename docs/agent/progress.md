@@ -182,3 +182,26 @@ No cluster access in Phase 3.
 | Smarthr rules | ✅ 10 loaded, all health ok; none firing (cluster healthy) |
 | Prometheus memory | 260Mi before → 289Mi after (limit 400Mi), 57k head series. Watch it for a day; drop the cAdvisor/probes endpoints if it nears the limit |
 | ArgoCD | ✅ all dev apps Synced/Healthy except `monitoring-extras-dev` (old ExternalSecret diff only) |
+
+## Phase 4b: OpenRouter in the cluster (2026-11-27)
+
+- Key handling: `incident-agent/openrouter_key` is git-ignored (never committed); the first key was an OpenRouter **management** key (chat → 401 "User not found"); the second works. Copied to git-ignored `agent.local.env` and to Vault `secret/smarthr/agent` over stdin (never printed; hashes compared). Vault policy `smarthr-agent-dev` + Kubernetes role bound to SA `incident-agent` in ns `incident-agent`, created with the root token read from your vaultkeys file over stdin
+- Benchmark (OpenRouter, fixtures only): see D-41. Injection i1/i3 pass after the prompt change (D-42)
+- Image `incident-agent:34e28a8` (retry + prompt), values-dev: `openrouter`, ExternalSecret on. ESO `SecretSynced`, SecretStore `Valid`, pod Running, synced key hash matches, one chat request from the pod through the NetworkPolicy → 200
+- 120 tests pass; fake-LLM `make eval` gate PASS
+
+## Phase 5: chaos scenarios (started 2026-11-27, approved)
+
+Run with `incident-agent/scripts/chaos.sh` (guards: context kind-smarthr, MemAvailable >= 700 MB; self-heal paused per scenario and restored after).
+
+| # | Fault | Alert (labels) | Firing → report | Agent result |
+|---|---|---|---|---|
+| 1 | employee memory request+limit 10Mi | `SmarthrPodOOMKilled` (app smarthr-employee, pod) fired 49 s after injection; also `SmarthrDeploymentUnavailable` | ~42 s (investigation 17 s, 3 tool calls) | ✅ correct, high: OOMKilled exit 137, 10Mi limit, raise memory limit in values-dev, cites pm-001. Second report (DeploymentUnavailable) also correct, high |
+| 5 | recruitment image `nonexistent-tag-chaos` | `SmarthrImagePullBackOff` (app smarthr-recruitment, pod); active ~4.5 min after injection (pull back-off) | ~40 s | ⚠️ `llm_unavailable`: OpenRouter free quota used up (51/50). Raw-alert fallback worked (FR-15) |
+| 2, 3, 4, 6, 7, 8 | — | not run | — | waiting for the quota reset (00:00 UTC) |
+
+Findings:
+- Documented scenario 1 command was invalid (limit below the 128Mi request); fixed in agent-integration.md §6.
+- With self-heal off, Argo still auto-synced `smarthr-dev` once because its last operation was the earlier partial (PVC-only) sync; the first injection was undone in 1 s. Documented in §6.
+- Free tier budget: ~4-7 LLM requests per investigation, and one fault can raise 2 alerts (OOMKilled + DeploymentUnavailable). 50/day covers ~5 investigations after a benchmark. Options: run the rest tomorrow, or a one-time $10 OpenRouter credit (1000 free requests/day, PRD open question).
+- All faults reverted, self-heal back on, `dev` Synced/Healthy, no Smarthr alert firing.
