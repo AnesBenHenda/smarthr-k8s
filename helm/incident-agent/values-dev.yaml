@@ -1,9 +1,20 @@
 image:
   # Short SHA of the commit that holds the agent source; built with `make image`.
-  tag: "d48b547"
+  tag: "34e28a8"
+
+# OpenRouter key from Vault secret/smarthr/agent (D-25, D-38).
+externalSecret:
+  enabled: true
 
 config:
   llm:
-    # D-36: "none" until you choose. Ollama in the cluster would load a ~3 GB model next to
-    # kind (D-22); OpenRouter needs externalSecret.enabled and the Vault secret.
-    provider: none
+    # D-41: free models only. Picked by the 2026-11-27 benchmark (scenarios 1-3 + injection):
+    # nemotron-3.5-super-vl 100 % accuracy / faithfulness, ~12 s per case; ultra-550b also
+    # passed (slower) and is the fallback. gemma-4-31b and ling-3.2-flash only returned 429.
+    provider: openrouter
+    base_url: https://openrouter.ai/api/v1
+    model: nvidia/nemotron-3.5-super-vl:free
+    fallback_models:
+      - nvidia/nemotron-3-ultra-550b-a55b:free
+    # Free tier: 50 requests/day; keep headroom for manual runs (Q-06).
+    daily_request_cap: 40
