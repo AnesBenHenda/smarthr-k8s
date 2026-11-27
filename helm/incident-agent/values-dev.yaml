@@ -1,6 +1,6 @@
 image:
   # Short SHA of the commit that holds the agent source; built with `make image`.
-  tag: "34e28a8"
+  tag: "bfc167a"
 
 # OpenRouter key from Vault secret/smarthr/agent (D-25, D-38).
 externalSecret:
@@ -16,5 +16,11 @@ config:
     model: nvidia/nemotron-3.5-super-vl:free
     fallback_models:
       - nvidia/nemotron-3-ultra-550b-a55b:free
-    # Free tier: 50 requests/day; keep headroom for manual runs (Q-06).
-    daily_request_cap: 40
+    # Free tier: 50 requests/day. 7 investigations x <= 6 requests = 42; 5 spare.
+    daily_request_cap: 45
+  # Free tier (50 requests/day, D-44, D-45): fewer tool calls and one investigation per
+  # fault. PRD defaults (8 calls, per-alert dedup, no cooldown) stay in values.yaml.
+  limits:
+    max_tool_calls: 5
+    dedup_by: app
+    global_cooldown_s: 300

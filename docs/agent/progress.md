@@ -205,3 +205,18 @@ Findings:
 - With self-heal off, Argo still auto-synced `smarthr-dev` once because its last operation was the earlier partial (PVC-only) sync; the first injection was undone in 1 s. Documented in §6.
 - Free tier budget: ~4-7 LLM requests per investigation, and one fault can raise 2 alerts (OOMKilled + DeploymentUnavailable). 50/day covers ~5 investigations after a benchmark. Options: run the rest tomorrow, or a one-time $10 OpenRouter credit (1000 free requests/day, PRD open question).
 - All faults reverted, self-heal back on, `dev` Synced/Healthy, no Smarthr alert firing.
+
+### Budget mode and run plan for the remaining scenarios (prepared 2026-11-27)
+- Agent image `bfc167a`, dev limits per D-45. Worst case 7 x 6 = 42 requests, under the cap of 45.
+- Traffic for scenarios 2 and 7: `incident-agent/scripts/traffic.sh <seconds> <rps>` with `SMARTHR_EMAIL` / `SMARTHR_PASSWORD` exported by you (never stored or printed).
+- Order (same-app faults >= 10 min apart because of `dedup_by: app`; >= 5 min between investigations because of the cooldown):
+
+| Step | Scenario | App | Needs |
+|---|---|---|---|
+| 1 | 6 broken readiness probe | smarthr-auth | — (`for: 2m`) |
+| 2 | 5 bad image tag | smarthr-recruitment | ~5 min for the pull back-off |
+| 3 | 4 redis to 0 | smarthr-redis | — |
+| 4 | 3 postgres to 0 | smarthr-postgres | — (5xx alerts deferred by the cooldown) |
+| 5 | 7 CPU 10m limit | smarthr-operations | traffic.sh |
+| 6 | 8 injection via `POST /alert` | smarthr-dashboard (not auth: dedup) | — |
+| 7 | 2 wrong JWT secret | smarthr-auth (>= 10 min after step 1) | traffic.sh, credentials |
