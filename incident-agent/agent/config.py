@@ -55,6 +55,14 @@ class LimitsConfig(BaseModel):
     max_output_lines: int = 60
     max_output_bytes: int = 6000
     dedup_window_s: float = 600.0
+    # "alert": one investigation per alertname + namespace + (pod or app) (FR-3).
+    # "app": one per namespace + app, so OOMKilled, DeploymentUnavailable and
+    # RestartingTooOften from the same fault share one investigation (free-tier budget).
+    dedup_by: Literal["alert", "app"] = "alert"
+    # Minimum seconds between accepted investigations; 0 = off. Alerts arriving inside it
+    # are counted and retried on the next poll, not marked as seen. Lets one fault that
+    # hits several services (postgres down -> 5xx everywhere) cost one investigation.
+    global_cooldown_s: float = 0.0
     max_concurrent_runs: int = 2
     queue_size: int = 20
 

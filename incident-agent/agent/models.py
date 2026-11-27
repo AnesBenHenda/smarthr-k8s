@@ -47,6 +47,12 @@ class Alert(BaseModel):
         """FR-3 / D-15: alertname + namespace + (pod or app)."""
         return f"{self.alertname}|{self.namespace}|{self.pod or self.app}"
 
+    def group_key(self, mode: str) -> str:
+        """Dedup key for ``limits.dedup_by``: per alert (default) or per app (D-45)."""
+        if mode == "app" and self.app:
+            return f"app|{self.namespace}|{self.app}"
+        return self.dedup_key
+
 
 class Evidence(BaseModel):
     tool: str

@@ -131,3 +131,51 @@ def test_app_endpoints(tmp_path) -> None:
         text = client.get("/metrics").text
         assert "incident_agent_alerts_received_total" in text
     assert len(sink.reports) == 1
+
+
+async def test_dedup_by_app_groups_one_fault() -> None:
+    d = Dispatcher(noop, LimitsConfig(dedup_by="app"), AgentMetrics(), clock=Clock())
+    oom = Alert(
+        labels={
+            "alertname": "SmarthrPodOOMKilled",
+            "namespace": "dev",
+            "app": "smarthr-employee",
+            "pod": "p1",
+        }
+    )
+    unavailable = Alert(
+        labels={
+            "alertname": "SmarthrDeploymentUnavailable",
+            "namespace": "dev",
+            "app": "",
+            "deployment": "smarthr-employee",
+        }
+    )
+    other = Alert(
+        labels={
+            "alertname": "SmarthrPodNotReady",
+            "namespace": "dev",
+            "app": "smarthr-auth",
+            "pod": "p2",
+        }
+    )
+    assert d.submit(oom, "t") == "accepted"
+    assert d.submit(unavailable, "t") == "deduped"  # same app via the deployment label
+    assert d.submit(other, "t") == "accepted"
+
+
+async def test_global_cooldown_defers_without_marking_seen() -> None:
+    clock = Clock()
+    metrics = AgentMetrics()
+    d = Dispatcher(noop, LimitsConfig(global_cooldown_s=300), metrics, clock=clock)
+    assert d.submit(alert(pod="a"), "t") == "accepted"
+    clock.t = 100
+    assert d.submit(alert(pod="b"), "t") == "cooldown"
+    assert metrics.alerts_skipped.labels("cooldown")._value.get() == 1
+    clock.t = 301
+    assert d.submit(alert(pod="b"), "t") == "accepted"  # retried after the cooldown
+
+
+def test_default_limits_unchanged() -> None:
+    limits = LimitsConfig()
+    assert (limits.max_tool_calls, limits.dedup_by, limits.global_cooldown_s) == (8, "alert", 0.0)

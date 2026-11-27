@@ -15,7 +15,7 @@ from agent.models import Alert
 
 log = logging.getLogger(__name__)
 
-SubmitStatus = Literal["accepted", "deduped", "queue_full"]
+SubmitStatus = Literal["accepted", "deduped", "cooldown", "queue_full"]
 
 
 class Dispatcher:
@@ -31,6 +31,7 @@ class Dispatcher:
         self.metrics = metrics
         self._clock = clock
         self._seen: dict[str, float] = {}
+        self._last_accept: float | None = None
         self._queue: asyncio.Queue[Alert] = asyncio.Queue(maxsize=limits.queue_size)
         self._workers: list[asyncio.Task[None]] = []
         self.active = 0
@@ -41,10 +42,15 @@ class Dispatcher:
         now = self._clock()
         window = self.limits.dedup_window_s
         self._seen = {k: t for k, t in self._seen.items() if now - t < window}
-        key = alert.dedup_key
+        key = alert.group_key(self.limits.dedup_by)
         if key in self._seen:
             self.metrics.alerts_skipped.labels("deduped").inc()
             return "deduped"
+        cooldown = self.limits.global_cooldown_s
+        if cooldown and self._last_accept is not None and now - self._last_accept < cooldown:
+            # Not marked as seen: still firing after the cooldown -> investigated then.
+            self.metrics.alerts_skipped.labels("cooldown").inc()
+            return "cooldown"
         try:
             self._queue.put_nowait(alert)
         except asyncio.QueueFull:
@@ -54,6 +60,7 @@ class Dispatcher:
             log.warning("queue full, alert %s not queued", key)
             return "queue_full"
         self._seen[key] = now
+        self._last_accept = now
         return "accepted"
 
     async def _worker(self) -> None:
