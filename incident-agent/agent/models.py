@@ -37,6 +37,9 @@ class Alert(BaseModel):
     # Set by the dispatcher, not by Prometheus: other alerts firing for the same app
     # (alertnames only), passed to the investigation as context (D-46).
     related: list[str] = Field(default_factory=list)
+    # D-48c: one line per related alert, "<name> (<state>): <description>", firing or
+    # pending, so a folded same-tier alert (e.g. CPU throttling) still reaches the prompt.
+    related_details: list[str] = Field(default_factory=list)
 
     @property
     def priority(self) -> int:

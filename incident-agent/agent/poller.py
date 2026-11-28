@@ -32,7 +32,7 @@ class AlertPoller:
         self.prefix = prefix
         self.interval_s = interval_s
 
-    async def fetch(self) -> list[Alert]:
+    async def _matching(self) -> list[Alert]:
         resp = await self.prometheus.get("/api/v1/alerts")
         resp.raise_for_status()
         raw = resp.json().get("data", {}).get("alerts", [])
@@ -40,14 +40,21 @@ class AlertPoller:
         return [
             a
             for a in alerts
-            if a.state == "firing"
-            and a.alertname.startswith(self.prefix)
-            and a.namespace == self.namespace
+            if a.alertname.startswith(self.prefix) and a.namespace == self.namespace
         ]
 
+    async def fetch(self) -> list[Alert]:
+        return [a for a in await self._matching() if a.state == "firing"]
+
     async def poll_once(self) -> dict[str, str]:
-        """Submit every matching firing alert; returns dedup_key -> submit status."""
-        return dict(self.dispatcher.submit_batch(await self.fetch(), "poller"))
+        """Submit every matching firing alert; returns dedup_key -> submit status.
+
+        Pending alerts are not investigated, only passed as context (D-48c).
+        """
+        matching = await self._matching()
+        firing = [a for a in matching if a.state == "firing"]
+        pending = [a for a in matching if a.state == "pending"]
+        return dict(self.dispatcher.submit_batch(firing, "poller", context=pending))
 
     async def run(self) -> None:
         while True:

@@ -210,13 +210,64 @@ async def test_more_specific_alert_escalates_past_dedup_and_cooldown() -> None:
 
 
 def test_related_alerts_in_prompt() -> None:
-    from agent.investigator import render_alert
+    from agent.investigator import THROTTLING_HINT, render_alert
 
     a = _auth("SmarthrPodNotReady")
-    assert "Also firing" not in render_alert(a, 5)
-    a.related = ["SmarthrCPUThrottling"]
-    assert "Also firing for the same app" in render_alert(a, 5)
-    assert "SmarthrCPUThrottling" in render_alert(a, 5)
+    assert "Other alerts" not in render_alert(a, 5)
+    a.related = ["SmarthrDeploymentUnavailable"]
+    prompt = render_alert(a, 5)
+    assert "Other alerts for the same app" in prompt
+    assert "SmarthrDeploymentUnavailable" in prompt and THROTTLING_HINT not in prompt
+
+
+def _ops(name: str, state: str, description: str) -> Alert:
+    return Alert(
+        labels={"alertname": name, "namespace": "dev", "app": "smarthr-operations"},
+        annotations={"description": description},
+        state=state,
+    )
+
+
+async def test_same_tier_pending_throttling_reaches_prompt() -> None:
+    """D-48c: scenario 7, 5xx fired while CPU throttling was still pending."""
+    from agent.investigator import THROTTLING_HINT, render_alert
+
+    d = Dispatcher(noop, LimitsConfig(dedup_by="app"), AgentMetrics(), clock=Clock())
+    errors = _ops("SmarthrHighErrorRate", "firing", "33% of requests return 5xx")
+    latency = _ops("SmarthrHighLatency", "firing", "p95 above 2s")
+    throttling = _ops("SmarthrCPUThrottling", "pending", "operations throttled 92%")
+    result = d.submit_batch([errors, latency], "t", context=[throttling])
+    assert list(result.values()) == ["accepted", "deduped"]
+    sent = d._queue.get_nowait()
+    assert sent.alertname == "SmarthrHighErrorRate"
+    assert sent.related == ["SmarthrCPUThrottling", "SmarthrHighLatency"]
+    assert sent.related_details[0] == "SmarthrCPUThrottling (pending): operations throttled 92%"
+    prompt = render_alert(sent, 5)
+    assert "operations throttled 92%" in prompt and "p95 above 2s" in prompt
+    assert THROTTLING_HINT in prompt
+    assert "SmarthrCPUThrottling" not in result  # pending alerts are never investigated
+
+
+def test_throttling_hint_when_main_alert_is_throttling() -> None:
+    from agent.investigator import THROTTLING_HINT, render_alert
+
+    assert THROTTLING_HINT in render_alert(_ops("SmarthrCPUThrottling", "firing", "x"), 5)
+
+
+async def test_poller_passes_pending_as_context_only() -> None:
+    transport = FixtureTransport()
+    raw = [
+        {**_ops("SmarthrHighErrorRate", "firing", "5xx").model_dump()},
+        {**_ops("SmarthrCPUThrottling", "pending", "throttled").model_dump()},
+    ]
+    transport.add("prometheus.fixture", "/api/v1/alerts", {"data": {"alerts": raw}})
+    backends = build_backends(FIXTURE_ENDPOINTS, timeout=5, transport=transport)
+    d = Dispatcher(noop, LimitsConfig(), AgentMetrics())
+    poller = AlertPoller(backends.prometheus, d, namespace="dev", prefix="Smarthr", interval_s=30)
+    result = await poller.poll_once()
+    await backends.aclose()
+    assert result == {"SmarthrHighErrorRate|dev|smarthr-operations": "accepted"}
+    assert d._queue.get_nowait().related == ["SmarthrCPUThrottling"]
 
 
 def test_default_limits_unchanged() -> None:

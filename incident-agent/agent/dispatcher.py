@@ -15,6 +15,13 @@ from agent.models import Alert
 
 log = logging.getLogger(__name__)
 
+
+def _detail(alert: Alert) -> str:
+    ann = alert.annotations
+    text = " ".join((ann.get("description") or ann.get("summary") or "").split())
+    return f"{alert.alertname} ({alert.state}): {text[:300]}".rstrip(": ")
+
+
 SubmitStatus = Literal["accepted", "escalated", "deduped", "cooldown", "queue_full"]
 
 
@@ -38,19 +45,24 @@ class Dispatcher:
         self.active = 0
         self.max_active_seen = 0
 
-    def submit_batch(self, alerts: list[Alert], source: str) -> dict[str, SubmitStatus]:
+    def submit_batch(
+        self, alerts: list[Alert], source: str, context: list[Alert] | None = None
+    ) -> dict[str, SubmitStatus]:
         """Submit alerts seen together, most specific first per app (D-46).
 
-        Each alert gets the names of the other alerts firing for the same app as
-        context, so the investigation sees the side effects without spending a run.
+        Each alert gets the other alerts of the same app as context: names in
+        ``related`` and "<name> (<state>): <description>" in ``related_details``
+        (D-48c). ``context`` adds alerts that are only pending, so a same-tier alert
+        that fires a minute later (CPU throttling next to 5xx) is still seen.
         """
         by_app: dict[str, list[Alert]] = {}
-        for a in alerts:
+        for a in [*alerts, *(context or [])]:
             by_app.setdefault(a.group_key("app"), []).append(a)
         for group in by_app.values():
-            names = sorted({a.alertname for a in group})
             for a in group:
-                a.related = [n for n in names if n != a.alertname]
+                others = {o.alertname: o for o in group if o.alertname != a.alertname}
+                a.related = sorted(others)
+                a.related_details = [_detail(others[n]) for n in a.related]
         ordered = sorted(alerts, key=lambda a: -a.priority)  # stable: keeps Prometheus order
         return {a.dedup_key: self.submit(a, source) for a in ordered}
 
