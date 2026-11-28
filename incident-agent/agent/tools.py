@@ -382,15 +382,80 @@ class Toolbox:
         def when(ev: dict[str, Any]) -> str:
             return ev.get("lastTimestamp") or ev.get("eventTime") or ""
 
-        events = sorted((e for e in items if matches(e)), key=when, reverse=True)[:20]
+        matched = [e for e in items if matches(e)]
+        current = await self._pods({"pod": pod} if pod else {"app": app})
+        kept = self._current_generation(matched, current, app or "")
+        dropped = len(matched) - len(kept)
+        events = sorted(kept, key=when, reverse=True)[:20]
         if not events:
-            return f"no events in {self.ns} for {pod or app} (events expire after ~1h)"
-        return "\n".join(
+            note = (
+                f"; {dropped} older events from pods that no longer exist dropped"
+                if dropped
+                else ""
+            )
+            return f"no events in {self.ns} for {pod or app} (events expire after ~1h{note})"
+        lines = [
             f"{when(e)} {e.get('type')} {e.get('reason')} "
             f"{e['involvedObject'].get('kind')}/{e['involvedObject'].get('name')} "
             f"x{e.get('count', 1)}: {e.get('message', '').strip()}"
             for e in events
-        )
+        ]
+        if dropped:
+            lines.append(
+                f"({dropped} events from pods/ReplicaSets that no longer exist or from "
+                "before the current rollout were dropped)"
+            )
+        return "\n".join(lines)
+
+    @staticmethod
+    def _current_generation(
+        events: list[dict[str, Any]], pods: list[dict[str, Any]], app: str
+    ) -> list[dict[str, Any]]:
+        """D-48b: keep events of the current pod generation only.
+
+        - Pod events: the pod must exist now; matched by UID when both sides have one,
+          so a StatefulSet pod that reused its name does not bring back old events.
+        - ReplicaSet events: only ReplicaSets that own a current pod.
+        - Workload events (Deployment/StatefulSet named like the app): only from the
+          oldest current pod's creation onwards (that rollout), with a 2 minute margin.
+        - No current pods (crash, scale to 0): nothing is dropped; the deletion and
+          scaling events are the evidence.
+        """
+        if not pods:
+            return events
+        uids = {p["metadata"].get("uid") for p in pods} - {None}
+        names = {p["metadata"]["name"] for p in pods}
+        replicasets = {
+            ref.get("name")
+            for p in pods
+            for ref in p["metadata"].get("ownerReferences", [])
+            if ref.get("kind") == "ReplicaSet"
+        } | {n.rsplit("-", 1)[0] for n in names if _DEPLOY_POD_RE.match(n)}
+        created = [p["metadata"].get("creationTimestamp") for p in pods]
+        created = [c for c in created if c]
+        since = None
+        if created:
+            oldest = min(datetime.fromisoformat(c.replace("Z", "+00:00")) for c in created)
+            since = oldest - timedelta(minutes=2)
+
+        def keep(ev: dict[str, Any]) -> bool:
+            obj = ev.get("involvedObject", {})
+            kind, name, uid = obj.get("kind"), obj.get("name", ""), obj.get("uid")
+            if kind == "Pod":
+                if name not in names:
+                    return False
+                return not (uid and uids) or uid in uids
+            if kind == "ReplicaSet":
+                return name in replicasets
+            if since is None:
+                return True
+            stamp = ev.get("lastTimestamp") or ev.get("eventTime") or ""
+            try:
+                return datetime.fromisoformat(stamp.replace("Z", "+00:00")) >= since
+            except ValueError:
+                return True
+
+        return [e for e in events if keep(e)]
 
     async def get_logs(self, args: dict[str, Any]) -> str:
         cfg = self.settings.logs

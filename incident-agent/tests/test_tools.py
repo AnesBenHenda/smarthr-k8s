@@ -242,3 +242,111 @@ def test_promql_cheatsheet_in_tool_description(toolbox: Toolbox) -> None:
         'service="smarthr-<app>"',
     ):
         assert name in desc
+
+
+def _ev(kind: str, name: str, reason: str, ts: str, uid: str | None = None) -> dict:
+    obj = {"kind": kind, "name": name} | ({"uid": uid} if uid else {})
+    return {
+        "involvedObject": obj,
+        "reason": reason,
+        "type": "Normal",
+        "lastTimestamp": ts,
+        "message": reason.lower(),
+        "count": 1,
+    }
+
+
+def _pod(name: str, uid: str, created: str, rs: str | None = None) -> dict:
+    meta = {"name": name, "uid": uid, "creationTimestamp": created, "labels": {"app": "x"}}
+    if rs:
+        meta["ownerReferences"] = [{"kind": "ReplicaSet", "name": rs}]
+    return {"metadata": meta, "status": {}, "spec": {}}
+
+
+async def test_events_drop_stale_generation(toolbox: Toolbox, transport: FixtureTransport) -> None:
+    """D-48b: scenario 7 report mixed in readiness 404s from scenario 6's old ReplicaSet."""
+    current = _pod(
+        "smarthr-auth-5d46579d68-5lp4p", "u-new", "2026-11-28T00:50:00Z", "smarthr-auth-5d46579d68"
+    )
+    transport.add("kubernetes.fixture", "/api/v1/namespaces/dev/pods", {"items": [current]})
+    transport.add(
+        "kubernetes.fixture",
+        "/api/v1/namespaces/dev/events",
+        {
+            "items": [
+                _ev(
+                    "Pod",
+                    "smarthr-auth-7d6c684f5c-kxh9s",
+                    "Unhealthy",
+                    "2026-11-28T00:27:00Z",
+                    "u-old",
+                ),
+                _ev(
+                    "ReplicaSet",
+                    "smarthr-auth-7d6c684f5c",
+                    "SuccessfulDelete",
+                    "2026-11-28T00:29:00Z",
+                ),
+                _ev("Deployment", "smarthr-auth", "ScalingReplicaSet", "2026-11-28T00:25:21Z"),
+                _ev("Deployment", "smarthr-auth", "ScalingReplicaSet", "2026-11-28T00:49:30Z"),
+                _ev(
+                    "ReplicaSet",
+                    "smarthr-auth-5d46579d68",
+                    "SuccessfulCreate",
+                    "2026-11-28T00:49:59Z",
+                ),
+                _ev(
+                    "Pod",
+                    "smarthr-auth-5d46579d68-5lp4p",
+                    "Started",
+                    "2026-11-28T00:50:05Z",
+                    "u-new",
+                ),
+            ]
+        },
+    )
+    res = await toolbox.call("get_pod_events", {"app": "smarthr-auth"})
+    assert res.ok
+    assert "Unhealthy" not in res.output and "7d6c684f5c" not in res.output
+    assert "Started" in res.output and "SuccessfulCreate" in res.output
+    assert "00:49:30" in res.output and "00:25:21" not in res.output
+    assert "3 events from pods/ReplicaSets that no longer exist" in res.output
+
+
+async def test_events_statefulset_reused_name_filtered_by_uid(
+    toolbox: Toolbox, transport: FixtureTransport
+) -> None:
+    current = _pod("smarthr-redis-0", "u-new", "2026-11-28T00:46:00Z")
+    transport.add("kubernetes.fixture", "/api/v1/namespaces/dev/pods/smarthr-redis-0", current)
+    transport.add(
+        "kubernetes.fixture",
+        "/api/v1/namespaces/dev/events",
+        {
+            "items": [
+                _ev("Pod", "smarthr-redis-0", "Killing", "2026-11-28T00:44:11Z", "u-old"),
+                _ev("Pod", "smarthr-redis-0", "Started", "2026-11-28T00:46:05Z", "u-new"),
+            ]
+        },
+    )
+    res = await toolbox.call("get_pod_events", {"pod": "smarthr-redis-0"})
+    assert "Started" in res.output and "Killing" not in res.output
+
+
+async def test_events_kept_when_no_pod_exists(
+    toolbox: Toolbox, transport: FixtureTransport
+) -> None:
+    """Scale to 0: the deletion events are the evidence, nothing is dropped (D-47)."""
+    transport.add("kubernetes.fixture", "/api/v1/namespaces/dev/pods", {"items": []})
+    transport.add(
+        "kubernetes.fixture",
+        "/api/v1/namespaces/dev/events",
+        {
+            "items": [
+                _ev("Pod", "smarthr-redis-0", "Killing", "2026-11-28T00:44:11Z", "u-old"),
+                _ev("StatefulSet", "smarthr-redis", "SuccessfulDelete", "2026-11-28T00:44:11Z"),
+            ]
+        },
+    )
+    res = await toolbox.call("get_pod_events", {"app": "smarthr-redis"})
+    assert "Killing" in res.output and "SuccessfulDelete" in res.output
+    assert "dropped" not in res.output
