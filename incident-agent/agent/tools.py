@@ -30,6 +30,16 @@ from agent.retrieval import Retriever
 _NAME_RE = re.compile(r"^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$")
 _TRACE_ID_RE = re.compile(r"^[0-9a-f]{16,32}$")
 _LOG_LEVELS = ("CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG")
+# Workload name from a pod name: StatefulSet ordinal, or Deployment ReplicaSet + pod hash.
+_STS_POD_RE = re.compile(r"^(.+)-\d+$")
+_DEPLOY_POD_RE = re.compile(r"^(.+)-[a-z0-9]{5,10}-[a-z0-9]{5}$")
+# kube-state-metrics v2.13 series, checked live on 2026-11-28 (labels deployment/statefulset).
+_REPLICA_METRICS = {
+    "kube_deployment_spec_replicas": "desired",
+    "kube_deployment_status_replicas_available": "ready",
+    "kube_statefulset_replicas": "desired",
+    "kube_statefulset_status_replicas_ready": "ready",
+}
 
 ToolFunc = Callable[[dict[str, Any]], Awaitable[str]]
 
@@ -225,10 +235,69 @@ class Toolbox:
             return (data or {}).get("items", [])
         raise ToolInputError("give either pod or app")
 
+    async def _workload_replicas(self, args: dict[str, Any]) -> str:
+        """Desired vs ready replicas from kube-state-metrics when no pod exists (D-47).
+
+        No pods can mean a crash, a scheduling problem or a scale-down to 0; only the
+        desired count tells them apart, and the agent has no RBAC on workloads.
+        """
+        names: set[str] = set()
+        if args.get("app"):
+            names.add(_check_name(args["app"], "app"))
+        if args.get("pod"):
+            pod = _check_name(args["pod"], "pod")
+            for pattern in (_STS_POD_RE, _DEPLOY_POD_RE):
+                m = pattern.match(pod)
+                if m:
+                    names.add(m.group(1))
+        if not names:
+            return ""
+        # Names match _NAME_RE ([-a-z0-9.]), so "." is the only regex metacharacter;
+        # it is escaped for the regex (\.) inside a PromQL string (\\.).
+        regex = "|".join(sorted(n.replace(".", "\\\\.") for n in names))
+        metrics = "|".join(_REPLICA_METRICS)
+        query = " or ".join(
+            f'{{__name__=~"{metrics}",namespace="{self.ns}",{kind}=~"{regex}"}}'
+            for kind in ("deployment", "statefulset")
+        )
+        try:
+            data = await _get_json(self.backends.prometheus, "/api/v1/query", query=query)
+        except httpx.HTTPError:
+            return "workload replicas: unknown (Prometheus query failed)"
+        series = ((data or {}).get("data") or {}).get("result") or []
+        found: dict[tuple[str, str], dict[str, float]] = {}
+        for s in series:
+            m = s.get("metric", {})
+            kind = "statefulset" if m.get("statefulset") else "deployment"
+            key = (kind, m.get(kind, ""))
+            found.setdefault(key, {})[_REPLICA_METRICS[m.get("__name__", "")]] = float(
+                s["value"][1]
+            )
+        if not found:
+            wanted = ", ".join(sorted(names))
+            return f"workload replicas: no deployment or statefulset named {wanted} in metrics"
+
+        def fmt(value: float | None) -> str:
+            return "unknown" if value is None else f"{value:g}"
+
+        out = []
+        for (kind, name), v in sorted(found.items()):
+            desired, ready = v.get("desired"), v.get("ready")
+            line = (
+                f"workload {kind}/{name}: desired_replicas={fmt(desired)} "
+                f"ready_replicas={fmt(ready)}"
+            )
+            if desired == 0:
+                line += " (spec scaled to 0: no pods are expected)"
+            out.append(line)
+        return "\n".join(out)
+
     async def get_pod_status(self, args: dict[str, Any]) -> str:
         pods = await self._pods(args)
         if not pods:
-            return f"no pods found in namespace {self.ns} for {args}"
+            msg = f"no pods found in namespace {self.ns} for {args}"
+            workload = await self._workload_replicas(args)
+            return f"{msg}\n{workload}" if workload else msg
         out: list[str] = []
         for pod in pods[:10]:
             meta, status, spec = pod["metadata"], pod.get("status", {}), pod.get("spec", {})
