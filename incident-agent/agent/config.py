@@ -116,6 +116,11 @@ class OutputConfig(BaseModel):
     console: bool = True
     report_dir: str = "out/reports"
     trace_dir: str = "out/traces"
+    # D-49: email sink. Also needs every SMTP_*/MAIL_* env var (agent/mailer.py);
+    # when one is missing the sink stays off and only the key names are logged.
+    email: bool = False
+    email_daily_cap: int = 20
+    email_window_s: float = 600.0  # at most one mail per (alertname, app) per window
 
 
 class ServerConfig(BaseModel):

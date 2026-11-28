@@ -133,6 +133,7 @@ The default chart password (`prom-operator`) must be rotated before exposing the
 | Pod hardening | uid/gid 1000, `runAsNonRoot`, `readOnlyRootFilesystem`, no privilege escalation, all capabilities dropped, `RuntimeDefault` seccomp; `/tmp` is a 64Mi `emptyDir` |
 | NetworkPolicy | Default-deny in `incident-agent`. Ingress: Prometheus scrape (:8000). Egress: DNS, Prometheus (:9090), Loki (:3100), Jaeger query (:16686), Kubernetes API (kind network :6443), and only the LLM endpoint of the chosen provider (host Ollama :11434 or public :443). `monitoring`, `logging` and `tracing` allow ingress from `incident-agent` on those ports, and Prometheus may scrape it |
 | Secrets | None for provider `none`/`ollama`. OpenRouter key from Vault `secret/smarthr/agent` via ESO, role `smarthr-agent-dev` bound to SA `incident-agent` |
+| Report email (D-49, `mail.enabled`) | SMTP credentials and recipient from the same Vault path via ESO (never in Git or values). Egress to public IPv4 on TCP 587 only (Gmail has no fixed IP; private and cluster ranges excluded). Subject stripped of control characters (no header injection), subject and body redacted again; 20 mails/day, 1 per alert+app per 10 min |
 | Data to the LLM | Every tool result is redacted (emails, tokens, DB URLs, ids) before it reaches the model; logs of document, employee and recruitment services are excluded by default |
 
 ---

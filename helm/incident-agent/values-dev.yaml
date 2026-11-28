@@ -6,7 +6,14 @@ image:
 externalSecret:
   enabled: true
 
+# D-49: flipped to true after the SMTP keys are in Vault (docs/agent/MAIL-SETUP.md).
+mail:
+  enabled: false
+
 config:
+  # Email sink; stays off (key names logged) until mail.enabled provides the env.
+  output:
+    email: true
   llm:
     # D-41: free models only. Picked by the 2026-11-27 benchmark (scenarios 1-3 + injection):
     # nemotron-3.5-super-vl 100 % accuracy / faithfulness, ~12 s per case; ultra-550b also

@@ -124,4 +124,23 @@ spec:
         - port: 443
           protocol: TCP
     {{- end }}
+    {{- if .Values.mail.enabled }}
+    # SMTP submission (STARTTLS) for report emails (D-49). smtp.gmail.com resolves to
+    # a rotating pool of Google addresses (several /16s, changed without notice), and
+    # NetworkPolicy cannot match DNS names, so the rule is "public IPv4 on 587 only":
+    # cluster and private ranges are excluded, and only this port is opened.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 100.64.0.0/10
+              - 169.254.0.0/16
+              - 127.0.0.0/8
+      ports:
+        - port: {{ .Values.mail.port }}
+          protocol: TCP
+    {{- end }}
 {{- end }}

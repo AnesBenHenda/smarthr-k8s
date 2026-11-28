@@ -1,6 +1,6 @@
 UV ?= uv
 
-.PHONY: install lint fmt test demo run eval benchmark requirements image kind-load
+.PHONY: install lint fmt test demo run eval benchmark requirements image kind-load mail-test
 
 install:
 	$(UV) sync
@@ -30,6 +30,11 @@ run:
 LLM ?= fake
 eval:
 	$(UV) run python -m evals.run --llm $(LLM)
+
+# Sends ONE labelled test mail with the real SMTP env (D-49). Run by a human only.
+# Reads SMTP_*/MAIL_* from the environment or the git-ignored mail.local.env.
+mail-test:
+	$(UV) run python -m agent.mailtest
 
 # Model benchmark. Ollama runs are refused while kind runs (D-22).
 PROVIDER ?= ollama

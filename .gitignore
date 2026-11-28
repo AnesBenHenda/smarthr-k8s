@@ -41,3 +41,6 @@ kubeconfig
 # OS
 .DS_Store
 Thumbs.db
+
+# Mail credentials kept by the user next to the repo files; never commit
+mail_credentials.txt

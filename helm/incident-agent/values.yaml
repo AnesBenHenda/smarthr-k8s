@@ -48,6 +48,15 @@ externalSecret:
   vaultRole: smarthr-agent-dev
   secretName: incident-agent-llm
 
+# Email delivery of reports (D-49). Needs externalSecret.enabled and the SMTP_*/MAIL_*
+# keys in Vault secret/smarthr/agent (docs/agent/MAIL-SETUP.md). Adds the keys to the
+# ExternalSecret, the env vars to the pod and egress to TCP 587. The agent also needs
+# config.output.email: true. Keep false until the keys exist in Vault: ESO fails the
+# whole ExternalSecret (OpenRouter key included) when a listed key is missing.
+mail:
+  enabled: false
+  port: 587
+
 # Rendered into the agent's settings file (/etc/agent/settings.yaml); see
 # incident-agent/agent/config.py for every field.
 config:

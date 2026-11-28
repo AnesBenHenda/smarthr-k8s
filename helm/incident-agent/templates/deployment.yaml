@@ -46,6 +46,15 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.externalSecret.secretName }}
                   key: OPENROUTER_API_KEY
+            {{- if .Values.mail.enabled }}
+            {{- range $k := list "SMTP_HOST" "SMTP_PORT" "SMTP_USER" "SMTP_PASSWORD" "MAIL_FROM" "MAIL_TO" }}
+            - name: {{ $k }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.externalSecret.secretName }}
+                  key: {{ $k }}
+            {{- end }}
+            {{- end }}
           {{- end }}
           readinessProbe:
             httpGet:
