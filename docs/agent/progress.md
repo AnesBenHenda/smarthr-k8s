@@ -206,7 +206,8 @@ Run with `incident-agent/scripts/chaos.sh` (guards: context kind-smarthr, MemAva
 | 4 rerun (2026-11-28, agent 7921229) | redis StatefulSet scaled to 0 | `SmarthrStatefulSetUnavailable` (app smarthr-redis) fired 77 s after injection | ~21 s after we saw firing (investigation 10.3 s, 3 tool calls) | ✅ correct, high: desired_replicas=0 from `get_pod_status` (D-47), scale-to-zero rather than a crash, restore replicas in Git and check self-heal, cites pm-004. Fixes the partial result above |
 | 7 attempt (2026-11-28) | operations CPU limit 10m | none: the API server rejected the patch (request 100m > limit 10m), the runner waited 18 min | — | ❌ not run. Doc command fixed (request and limit both 10m); `run_scenario.sh` now stops when the injection fails |
 | (side effect of the scenario 7 traffic) | — | `SmarthrHighLatency` (smarthr-auth, p95 2.4 s on `POST /api/auth`, few logins in the window) | — | ⚠️ medium: blamed the 250m CPU limit and mixed in stale readiness events from scenario 6 (old ReplicaSet). Not a chaos case, but shows events are not filtered to the current pod generation |
-| 2, 7, 8 | — | not run | — | — |
+| 7 (2026-11-28, agent 7921229) | operations CPU request+limit 10m, traffic 4 rps | `SmarthrHighErrorRate` (smarthr-operations, 33 % 5xx: 502s while the 10m pod booted) fired first, related `SmarthrHighLatency`; `SmarthrCPUThrottling` fired 186 s after injection and was deduped (same tier 1, same app) | report ~2.5 min after injection (investigation 17 s, 5 tool calls) | ⚠️ partial, medium: evidence has `limits cpu=10m` and a 24 s gunicorn boot, but the cause is "rollout gap with no ready pod" and the fix is maxUnavailable/readiness, not the CPU limit. Its 5xx PromQL returned no series (wrong metric/labels, as in scenario 6 for throttling) |
+| 2, 8 | — | not run | — | — |
 
 Findings:
 - Documented scenario 1 command was invalid (limit below the 128Mi request); fixed in agent-integration.md §6.
