@@ -6,9 +6,9 @@ image:
 externalSecret:
   enabled: true
 
-# D-49: flipped to true after the SMTP keys are in Vault (docs/agent/MAIL-SETUP.md).
+# D-49: SMTP keys are in Vault (docs/agent/MAIL-SETUP.md); test mail confirmed 2026-11-28.
 mail:
-  enabled: false
+  enabled: true
 
 config:
   # Email sink; stays off (key names logged) until mail.enabled provides the env.
