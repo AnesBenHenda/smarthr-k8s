@@ -47,7 +47,7 @@ class AlertPoller:
 
     async def poll_once(self) -> dict[str, str]:
         """Submit every matching firing alert; returns dedup_key -> submit status."""
-        return {a.dedup_key: self.dispatcher.submit(a, "poller") for a in await self.fetch()}
+        return dict(self.dispatcher.submit_batch(await self.fetch(), "poller"))
 
     async def run(self) -> None:
         while True:

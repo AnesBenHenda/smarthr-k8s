@@ -11,6 +11,20 @@ from pydantic import BaseModel, Field
 Confidence = Literal["high", "medium", "low"]
 ReportStatus = Literal["complete", "insufficient_evidence", "llm_unavailable", "timeout"]
 
+# D-46: within one app group, the most specific alert is investigated first. A fault
+# often raises a side-effect alert too (a restarting pod is CPU-throttled at startup),
+# and with dedup_by=app the first alert would otherwise take the slot.
+# 3 = names a concrete cause, 2 = workload state, 1 = symptom (rates, latency, CPU).
+ALERT_PRIORITY: dict[str, int] = {
+    "SmarthrPodOOMKilled": 3,
+    "SmarthrImagePullBackOff": 3,
+    "SmarthrPodNotReady": 3,
+    "SmarthrPodRestartingTooOften": 2,
+    "SmarthrDeploymentUnavailable": 2,
+    "SmarthrStatefulSetUnavailable": 2,
+}
+DEFAULT_PRIORITY = 1
+
 
 class Alert(BaseModel):
     """One alert in the shape of Prometheus ``GET /api/v1/alerts`` (D-16)."""
@@ -20,6 +34,13 @@ class Alert(BaseModel):
     state: str = "firing"
     activeAt: str | None = None  # noqa: N815 (Prometheus field name)
     value: str | None = None
+    # Set by the dispatcher, not by Prometheus: other alerts firing for the same app
+    # (alertnames only), passed to the investigation as context (D-46).
+    related: list[str] = Field(default_factory=list)
+
+    @property
+    def priority(self) -> int:
+        return ALERT_PRIORITY.get(self.alertname, DEFAULT_PRIORITY)
 
     @property
     def alertname(self) -> str:

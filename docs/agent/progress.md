@@ -198,13 +198,16 @@ Run with `incident-agent/scripts/chaos.sh` (guards: context kind-smarthr, MemAva
 |---|---|---|---|---|
 | 1 | employee memory request+limit 10Mi | `SmarthrPodOOMKilled` (app smarthr-employee, pod) fired 49 s after injection; also `SmarthrDeploymentUnavailable` | ~42 s (investigation 17 s, 3 tool calls) | ✅ correct, high: OOMKilled exit 137, 10Mi limit, raise memory limit in values-dev, cites pm-001. Second report (DeploymentUnavailable) also correct, high |
 | 5 | recruitment image `nonexistent-tag-chaos` | `SmarthrImagePullBackOff` (app smarthr-recruitment, pod); active ~4.5 min after injection (pull back-off) | ~40 s | ⚠️ `llm_unavailable`: OpenRouter free quota used up (51/50). Raw-alert fallback worked (FR-15) |
-| 2, 3, 4, 6, 7, 8 | — | not run | — | waiting for the quota reset (00:00 UTC) |
+| 6 (2026-11-28) | auth readiness probe `/nonexistent-path-chaos` | `SmarthrPodNotReady` (app smarthr-auth, pod) fired 154 s after injection; `SmarthrCPUThrottling` (same pod, 54 % throttled on startup) fired first | ~2 min after injection (investigation 19 s, 5 tool calls, 4 LLM requests) | ⚠️ partial: the report is for `SmarthrCPUThrottling`; `dedup_by: app` suppressed the PodNotReady alert. Evidence cites the 404 readiness probe on `/nonexistent-path-chaos`, and the fix mentions it, but the probable cause blames the 250m CPU limit (medium confidence) |
+| 2, 3, 4, 5, 7, 8 | — | not run | — | — |
 
 Findings:
 - Documented scenario 1 command was invalid (limit below the 128Mi request); fixed in agent-integration.md §6.
 - With self-heal off, Argo still auto-synced `smarthr-dev` once because its last operation was the earlier partial (PVC-only) sync; the first injection was undone in 1 s. Documented in §6.
 - Free tier budget: ~4-7 LLM requests per investigation, and one fault can raise 2 alerts (OOMKilled + DeploymentUnavailable). 50/day covers ~5 investigations after a benchmark. Options: run the rest tomorrow, or a one-time $10 OpenRouter credit (1000 free requests/day, PRD open question).
 - All faults reverted, self-heal back on, `dev` Synced/Healthy, no Smarthr alert firing.
+- 2026-11-28 restart: kind restart left Vault sealed (unsealed with approval) and crash-looped prometheus-operator and kube-state-metrics (no API egress under default-deny; fixed in `2c9a0a3`).
+- Scenario 6: a restarting auth pod is CPU-throttled (250m limit) during startup, so `SmarthrCPUThrottling` fires next to the real alert. With `dedup_by: app` the first alert of an app wins the slot, and the agent is anchored on a side effect. Open decision: prioritise alerts within an app group (e.g. NotReady/OOM/ImagePull before CPUThrottling) or pass the grouped alerts into the investigation.
 
 ### Budget mode and run plan for the remaining scenarios (prepared 2026-11-27)
 - Agent image `bfc167a`, dev limits per D-45. Worst case 7 x 6 = 42 requests, under the cap of 45.

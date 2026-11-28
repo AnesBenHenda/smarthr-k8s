@@ -50,13 +50,15 @@ def create_app(runtime: Runtime) -> FastAPI:
             alerts = [Alert.model_validate(a) for a in raw]
         except ValidationError as exc:
             raise HTTPException(422, "invalid alert payload") from exc
+        in_ns = [a for a in alerts if a.namespace == runtime.settings.namespace]
+        statuses: dict[str, str] = dict(runtime.dispatcher.submit_batch(in_ns, "api"))
         results = []
         for alert in alerts:
             if alert.namespace != runtime.settings.namespace:
                 runtime.metrics.alerts_skipped.labels("namespace").inc()
                 status = "rejected_namespace"
             else:
-                status = runtime.dispatcher.submit(alert, "api")
+                status = statuses[alert.dedup_key]
             results.append({"alertname": alert.alertname, "key": alert.dedup_key, "status": status})
         return {"results": results}
 

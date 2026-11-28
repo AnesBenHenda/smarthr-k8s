@@ -176,6 +176,49 @@ async def test_global_cooldown_defers_without_marking_seen() -> None:
     assert d.submit(alert(pod="b"), "t") == "accepted"  # retried after the cooldown
 
 
+def _auth(name: str, pod: str = "p1") -> Alert:
+    return Alert(labels={"alertname": name, "namespace": "dev", "app": "smarthr-auth", "pod": pod})
+
+
+async def test_batch_investigates_most_specific_alert_first() -> None:
+    # Scenario 6 (2026-11-28): CPU throttling on startup fired next to the real cause.
+    d = Dispatcher(noop, LimitsConfig(dedup_by="app"), AgentMetrics(), clock=Clock())
+    result = d.submit_batch([_auth("SmarthrCPUThrottling"), _auth("SmarthrPodNotReady")], "t")
+    assert result == {
+        "SmarthrPodNotReady|dev|p1": "accepted",
+        "SmarthrCPUThrottling|dev|p1": "deduped",
+    }
+    seen = [d._queue.get_nowait() for _ in range(d._queue.qsize())]
+    assert [a.alertname for a in seen] == ["SmarthrPodNotReady"]
+    assert seen[0].related == ["SmarthrCPUThrottling"]
+
+
+async def test_more_specific_alert_escalates_past_dedup_and_cooldown() -> None:
+    clock = Clock()
+    limits = LimitsConfig(dedup_by="app", global_cooldown_s=300)
+    d = Dispatcher(noop, limits, AgentMetrics(), clock=clock)
+    assert d.submit(_auth("SmarthrCPUThrottling"), "t") == "accepted"
+    clock.t = 60
+    assert d.submit(_auth("SmarthrCPUThrottling"), "t") == "deduped"
+    assert d.submit(_auth("SmarthrPodNotReady"), "t") == "escalated"
+    clock.t = 120
+    # same or lower tier stays deduped; another app still waits for the cooldown
+    assert d.submit(_auth("SmarthrImagePullBackOff"), "t") == "deduped"
+    assert d.submit(_auth("SmarthrDeploymentUnavailable"), "t") == "deduped"
+    other = Alert(labels={"alertname": "SmarthrPodNotReady", "namespace": "dev", "app": "x"})
+    assert d.submit(other, "t") == "cooldown"
+
+
+def test_related_alerts_in_prompt() -> None:
+    from agent.investigator import render_alert
+
+    a = _auth("SmarthrPodNotReady")
+    assert "Also firing" not in render_alert(a, 5)
+    a.related = ["SmarthrCPUThrottling"]
+    assert "Also firing for the same app" in render_alert(a, 5)
+    assert "SmarthrCPUThrottling" in render_alert(a, 5)
+
+
 def test_default_limits_unchanged() -> None:
     limits = LimitsConfig()
     assert (limits.max_tool_calls, limits.dedup_by, limits.global_cooldown_s) == (8, "alert", 0.0)
