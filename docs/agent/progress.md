@@ -201,7 +201,8 @@ Run with `incident-agent/scripts/chaos.sh` (guards: context kind-smarthr, MemAva
 | 6 (2026-11-28) | auth readiness probe `/nonexistent-path-chaos` | `SmarthrPodNotReady` (app smarthr-auth, pod) fired 154 s after injection; `SmarthrCPUThrottling` (same pod, 54 % throttled on startup) fired first | ~2 min after injection (investigation 19 s, 5 tool calls, 4 LLM requests) | ⚠️ partial: the report is for `SmarthrCPUThrottling`; `dedup_by: app` suppressed the PodNotReady alert. Evidence cites the 404 readiness probe on `/nonexistent-path-chaos`, and the fix mentions it, but the probable cause blames the 250m CPU limit (medium confidence) |
 | 5 rerun (2026-11-28, agent 33cc83a) | recruitment image `nonexistent-tag-chaos` | `SmarthrImagePullBackOff` (app smarthr-recruitment, pod) fired 88 s after injection | ~5 s after we saw firing (investigation 7.6 s, 3 tool calls) | ✅ correct, high: missing tag in the registry (events: not found), fix the tag in values-dev and let Argo sync, cites pm-007 |
 | 6 rerun (2026-11-28, agent 33cc83a) | auth readiness probe `/nonexistent-path-chaos` | `SmarthrPodNotReady` (app smarthr-auth, pod) fired 143 s after injection; no CPU throttling alert this time | ~46 s after we saw firing (held by the 300 s cooldown from scenario 5, then retried; investigation 11.6 s, 4 tool calls) | ✅ correct, high: readiness probe path returns 404 (x23 events), fix the probe path in the chart and sync via Argo, cites pm-008. D-46 escalation not exercised live (covered by unit tests) |
-| 2, 3, 4, 7, 8 | — | not run | — | — |
+| 4 (2026-11-28, agent 33cc83a) | redis StatefulSet scaled to 0 | `SmarthrStatefulSetUnavailable` (app smarthr-redis) fired 56 s after injection | ~190 s after we saw firing (held by the cooldown from scenario 6; investigation 12.7 s, 5 tool calls) | ⚠️ partial, medium: correct symptom (0 ready replicas, redis-0 deleted with `SuccessfulDelete`), wrong cause ("controller not recreating the pod" instead of a scale-down to 0). It never queried `kube_statefulset_replicas` (desired = 0) and no tool shows desired replicas |
+| 2, 3, 7, 8 | — | not run | — | — |
 
 Findings:
 - Documented scenario 1 command was invalid (limit below the 128Mi request); fixed in agent-integration.md §6.
@@ -210,6 +211,7 @@ Findings:
 - All faults reverted, self-heal back on, `dev` Synced/Healthy, no Smarthr alert firing.
 - 2026-11-28 restart: kind restart left Vault sealed (unsealed with approval) and crash-looped prometheus-operator and kube-state-metrics (no API egress under default-deny; fixed in `2c9a0a3`).
 - Scenario 6: a restarting auth pod is CPU-throttled (250m limit) during startup, so `SmarthrCPUThrottling` fires next to the real alert. With `dedup_by: app` the first alert of an app wins the slot, and the agent is anchored on a side effect. Open decision: prioritise alerts within an app group (e.g. NotReady/OOM/ImagePull before CPUThrottling) or pass the grouped alerts into the investigation.
+- Scenario 4: scale-to-0 faults are hard to tell from a crash with pod/event tools alone; the agent needs the desired replica count (`kube_statefulset_replicas` / `kube_deployment_spec_replicas`, or a get on the workload). Open decision, see the scenario 4 row.
 
 ### Budget mode and run plan for the remaining scenarios (prepared 2026-11-27)
 - Agent image `bfc167a`, dev limits per D-45. Worst case 7 x 6 = 42 requests, under the cap of 45.
