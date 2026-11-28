@@ -60,8 +60,9 @@ PROMQL_CHEATSHEET = """Verified series (namespace="dev"; container = app minus "
   Throttle ratio: sum by (pod) (rate(container_cpu_cfs_throttled_periods_total{
   namespace="dev",container="<c>"}[5m])) / sum by (pod) (rate(
   container_cpu_cfs_periods_total{namespace="dev",container="<c>"}[5m]))
-- kube-state-metrics: kube_pod_container_resource_requests / _limits{resource="cpu"|
-  "memory"}, kube_pod_container_status_restarts_total,
+- kube-state-metrics: kube_pod_container_resource_requests and
+  kube_pod_container_resource_limits{container,resource="cpu"|"memory"},
+  kube_pod_container_status_restarts_total,
   kube_pod_container_status_last_terminated_reason{reason}, kube_pod_container_status_
   waiting_reason{reason} (only while waiting), kube_pod_container_status_ready,
   kube_pod_labels{label_app}, kube_deployment_spec_replicas{deployment},
