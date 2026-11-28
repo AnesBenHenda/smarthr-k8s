@@ -493,15 +493,16 @@ under load. An idle service may not be throttled, so generate some traffic
 (57–58 % throttled at 50m/100m limits), which confirms the alert path ✅.
 
 ```bash
+# The request (100m) must stay <= the limit, so both are lowered (fixed 2026-11-28).
 kubectl patch deployment smarthr-operations -n dev --type=json \
-  -p='[{"op":"replace","path":"/spec/template/spec/containers/0/resources/limits/cpu","value":"10m"}]'
+  -p='[{"op":"replace","path":"/spec/template/spec/containers/0/resources/requests/cpu","value":"10m"},{"op":"replace","path":"/spec/template/spec/containers/0/resources/limits/cpu","value":"10m"}]'
 ```
 
 Revert:
 
 ```bash
 kubectl patch deployment smarthr-operations -n dev --type=json \
-  -p='[{"op":"replace","path":"/spec/template/spec/containers/0/resources/limits/cpu","value":"250m"}]'
+  -p='[{"op":"replace","path":"/spec/template/spec/containers/0/resources/requests/cpu","value":"100m"},{"op":"replace","path":"/spec/template/spec/containers/0/resources/limits/cpu","value":"250m"}]'
 ```
 
 Evidence:

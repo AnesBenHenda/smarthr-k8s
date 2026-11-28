@@ -21,7 +21,10 @@ guard || exit 1
 BEFORE=$(reports 2>/dev/null)
 selfheal false
 OP0=$(kubectl -n argocd get app smarthr-dev -o jsonpath='{.status.operationState.startedAt}')
-date -u +"inject at %H:%M:%SZ"; eval "$INJECT"
+date -u +"inject at %H:%M:%SZ"
+if ! eval "$INJECT"; then
+  echo "INJECT FAILED: nothing changed; restoring self-heal"; selfheal true; exit 1
+fi
 sleep 15
 # Argo can still run one automated sync after a partial sync (agent-integration.md §6).
 OP1=$(kubectl -n argocd get app smarthr-dev -o jsonpath='{.status.operationState.startedAt}')
