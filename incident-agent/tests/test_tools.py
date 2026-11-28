@@ -222,3 +222,23 @@ def test_tool_schemas(toolbox: Toolbox) -> None:
         "get_logs",
         "get_trace",
     ]
+
+
+def test_promql_cheatsheet_in_tool_description(toolbox: Toolbox) -> None:
+    """D-48a: verified series reach the model through the tool schema, kept short."""
+    from agent.tools import PROMQL_CHEATSHEET
+
+    schema = next(s for s in toolbox.schemas() if s["function"]["name"] == "query_prometheus")
+    desc = schema["function"]["description"]
+    assert PROMQL_CHEATSHEET in desc
+    assert len(PROMQL_CHEATSHEET.splitlines()) <= 25
+    for name in (
+        "nginx_ingress_controller_requests",
+        "nginx_ingress_controller_request_duration_seconds_bucket",
+        "container_cpu_cfs_throttled_periods_total",
+        "container_cpu_cfs_periods_total",
+        "kube_pod_container_resource_limits",
+        'status=~"5.."',
+        'service="smarthr-<app>"',
+    ):
+        assert name in desc

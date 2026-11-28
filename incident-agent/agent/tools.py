@@ -41,6 +41,32 @@ _REPLICA_METRICS = {
     "kube_statefulset_status_replicas_ready": "ready",
 }
 
+# D-48a: series and labels that exist in this cluster, each checked on the live Prometheus
+# on 2026-11-28 (kube-prometheus-stack 65.5.1, KSM 2.13, ingress-nginx). Scenarios 6 and 7
+# showed the model guessing names and getting "no series".
+PROMQL_CHEATSHEET = """Verified series (namespace="dev"; container = app minus "smarthr-"):
+- ingress-nginx: nginx_ingress_controller_requests{namespace="dev",service="smarthr-<app>",status}
+  and nginx_ingress_controller_request_duration_seconds_bucket{...,le}. Labels: service,
+  status, method, path, ingress. Series reset when the controller restarts and only come
+  back with traffic: "no series" means no traffic, not an error.
+  5xx ratio: sum by (service) (rate(nginx_ingress_controller_requests{namespace="dev",
+  status=~"5.."}[5m])) / sum by (service) (rate(nginx_ingress_controller_requests{
+  namespace="dev"}[5m]))
+  p95: histogram_quantile(0.95, sum by (le, service) (rate(
+  nginx_ingress_controller_request_duration_seconds_bucket{namespace="dev"}[5m])))
+- cAdvisor (always filter container!=""): container_cpu_cfs_throttled_periods_total,
+  container_cpu_cfs_periods_total, container_cpu_usage_seconds_total,
+  container_memory_working_set_bytes; labels namespace, pod, container.
+  Throttle ratio: sum by (pod) (rate(container_cpu_cfs_throttled_periods_total{
+  namespace="dev",container="<c>"}[5m])) / sum by (pod) (rate(
+  container_cpu_cfs_periods_total{namespace="dev",container="<c>"}[5m]))
+- kube-state-metrics: kube_pod_container_resource_requests / _limits{resource="cpu"|
+  "memory"}, kube_pod_container_status_restarts_total,
+  kube_pod_container_status_last_terminated_reason{reason}, kube_pod_container_status_
+  waiting_reason{reason} (only while waiting), kube_pod_container_status_ready,
+  kube_pod_labels{label_app}, kube_deployment_spec_replicas{deployment},
+  kube_statefulset_replicas{statefulset}; exporters: redis_up, pg_up."""
+
 ToolFunc = Callable[[dict[str, Any]], Awaitable[str]]
 
 
@@ -505,7 +531,8 @@ class Toolbox:
             ToolSpec(
                 "query_prometheus",
                 "Run a read-only PromQL query against Prometheus. Without `minutes` it is an "
-                "instant query; with `minutes` it returns last/min/max over that window.",
+                "instant query; with `minutes` it returns last/min/max over that window.\n"
+                + PROMQL_CHEATSHEET,
                 {
                     "type": "object",
                     "properties": {
