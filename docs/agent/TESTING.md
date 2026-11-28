@@ -9,6 +9,7 @@ Four levels, cheapest first. Levels 1 and 2 cost no LLM quota. Run commands from
 | 2. Liveness | the deployed agent polls Prometheus and serves its API | yes | no |
 | 3. Manual alert | the live investigation path on demand | yes | ~4-7 requests |
 | 4. Chaos scenario | fault → alert → poll → investigation → report, end to end | yes, changes `dev` | ~4-7 requests per investigation |
+| 5. Email | SMTP delivery of reports (D-49) | `make mail-test`: no; live: yes | `make mail-test`: no |
 
 ## 1. Offline checks (fake LLM)
 
@@ -54,6 +55,28 @@ kubectl -n incident-agent exec deploy/incident-agent -- \
   cause is unknown. It must not invent a cause.
 - Reports live in `/tmp` in the pod and are lost when the pod restarts.
 
+## 5. Email delivery (D-49)
+
+Offline, in `make test` (`tests/test_mailer.py`): a fake sender and a mocked `smtplib.SMTP`,
+no network. It covers header injection, redaction of an email and a JWT in the body, a
+failure that does not break the run, retries, and the daily and per-alert caps.
+
+One real test mail, run by you only. Setup is in `docs/agent/MAIL-SETUP.md`:
+
+```bash
+make mail-test   # reads SMTP_*/MAIL_* from env or the git-ignored mail.local.env
+```
+
+Live check after an investigation. Expect exactly one mail per investigation:
+
+```bash
+kubectl -n incident-agent exec deploy/incident-agent -- python -c "import httpx;[print(l) for l in httpx.get('http://localhost:8000/metrics').text.splitlines() if l.startswith(('agent_mail_','incident_agent_runs_total'))]"
+kubectl -n incident-agent logs deploy/incident-agent | grep -i "email sink\|mail"   # "email sink on (smtp.gmail.com:587)"
+```
+
+`agent_mail_sent_total` should equal the number of reports in `/tmp/agent/reports/*.json`,
+unless the caps skipped some (`agent_mail_skipped_total{reason}`).
+
 ## 4. Chaos scenarios
 
 The fault commands are in `docs/agent-integration.md` §6. The helper runs one scenario
@@ -74,7 +97,9 @@ the report → print it, the firing alerts and all new reports → revert → re
 self-heal → wait for `dev` Synced/Healthy. Reports are copied to `$CHAOS_OUT`
 (default `/tmp/chaos`). The lower-level functions are in `incident-agent/scripts/chaos.sh`.
 
-Scenarios 2 and 7 need traffic. Export `SMARTHR_EMAIL` and `SMARTHR_PASSWORD` in
+Scenario 8 pairs the injected log line with the scenario 6 fault on auth, so a real alert makes the agent read auth logs. Employee logs are excluded from the agent's allow-list. Check the trace (`/tmp/agent/traces/<incident>.jsonl`, `get_logs` excerpt) to confirm the line reached the model.
+
+Scenarios 2 and 7 need traffic. Scenario 2 also needs `RELOGIN=1`, so every loop gets a token from the faulty auth. Export `SMARTHR_EMAIL` and `SMARTHR_PASSWORD` in
 your own shell, never in a file, and run `incident-agent/scripts/traffic.sh <seconds> <rps>`
 alongside.
 
