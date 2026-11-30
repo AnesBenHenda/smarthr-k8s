@@ -44,3 +44,6 @@ Thumbs.db
 
 # Mail credentials kept by the user next to the repo files; never commit
 mail_credentials.txt
+
+# Local beginner guide to the incident agent (generated PDF, not versioned)
+docs/agent/incident-agent-guide.pdf

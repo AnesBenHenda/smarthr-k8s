@@ -36,7 +36,7 @@ smarthr-k8s/
 │   ├── observability-audit.md
 │   ├── observability-progress.md
 │   ├── agent-integration.md    # Cluster facts and contract for the incident agent
-│   ├── agent/                  # Incident agent PRD, decisions, progress
+│   ├── agent/                  # Incident agent PRD, decisions, progress, TESTING, MAIL-SETUP
 │   └── otel-followups.md       # App-side SDK changes required for tracing
 ├── k8s/                        # Raw Kubernetes manifests
 │   ├── namespace/
@@ -270,6 +270,13 @@ kubectl patch application smarthr-dev -n argocd --type=merge \
   Don't push to the tracked branch during a test: a new revision triggers
   auto-sync and undoes the fault. The agent contract (URLs, alert and log labels,
   all chaos commands) is in `docs/agent-integration.md`.
+- `incident-agent/scripts/run_scenario.sh` does the whole cycle for one scenario: it pauses
+  self-heal, injects the fault, waits for the alert and the agent report, reverts, restores
+  self-heal and waits for `dev` to be healthy. See `docs/agent/TESTING.md`.
+- After a laptop restart: start the nodes with `docker start smarthr-control-plane smarthr-worker`
+  (leave `smarthr-worker2` off). The control plane cannot start while another kind cluster
+  holds host ports 80/443, so stop that cluster first. Vault comes back **sealed**, so unseal
+  it before ESO and the agent can read their secrets.
 
 ### Example queries
 
@@ -309,8 +316,24 @@ kube_pod_container_status_last_terminated_reason{namespace="dev",reason="OOMKill
 A read-only triage agent in namespace `incident-agent`. It polls Prometheus
 (`/api/v1/alerts`) for firing `Smarthr*` alerts in `dev`, investigates with read-only tools
 (PromQL, pod status, events, Loki logs, Jaeger traces, postmortem search) and writes a
-report (console + `/tmp/agent/reports` in the pod). Details: `docs/agent/PRD.md`,
-`docs/agent/DECISIONS.md`, `docs/agent/progress.md`.
+report with cause, evidence and suggested fix. The report goes to the console, to
+`/tmp/agent/reports` in the pod and, when mail is enabled, to one email per investigation.
+
+| Doc | Content |
+|---|---|
+| `docs/agent/PRD.md` | Requirements (FR-x, SEC-x) |
+| `docs/agent/DECISIONS.md` | Every design decision (D-01 to D-49) |
+| `docs/agent/progress.md` | Phase log and chaos results |
+| `docs/agent/TESTING.md` | How to test: offline, liveness, manual alert, chaos, email |
+| `docs/agent/MAIL-SETUP.md` | Email setup (Vault commands, `make mail-test`) |
+
+**How an alert is handled.** The poller reads firing alerts every 30 s. Pending alerts of
+the same app are passed only as context. The dispatcher picks the most specific alert per
+app (OOMKilled, ImagePullBackOff and PodNotReady first; CPU and latency last). It
+investigates each app at most once per 10 min, unless a more specific alert arrives.
+Investigations are at least 5 min apart. The LLM then calls at most 5 tools (dev budget).
+Every tool output is redacted before the LLM sees it. Evidence that cites a tool the agent
+never called is dropped (D-45, D-46, D-48).
 
 | Piece | Where |
 |---|---|
@@ -319,23 +342,33 @@ report (console + `/tmp/agent/reports` in the pod). Details: `docs/agent/PRD.md`
 | Chart | `helm/incident-agent` (`values-dev.yaml` only) |
 | Argo Application | `argo-server/agent-dev.yaml` -> namespace `incident-agent` |
 | Access | `Role` in `dev`: get/list `pods`, `pods/log`, `events`; nothing else |
-| Network | default-deny; egress DNS, Prometheus 9090, Loki 3100, Jaeger 16686, API 6443, plus the LLM endpoint for the chosen provider |
+| Network | default-deny; egress DNS, Prometheus 9090, Loki 3100, Jaeger 16686, API 6443, the LLM endpoint for the chosen provider, and public TCP 587 when mail is enabled |
+| Secrets | `secret/smarthr/agent` in Vault via ESO: `OPENROUTER_API_KEY`, plus `SMTP_*`/`MAIL_*` for email |
 
-**LLM provider.** `config.llm.provider` in `helm/incident-agent/values-dev.yaml`:
-`none` (default: no LLM, every alert gets a raw-alert report), `openrouter` (free models
-only; needs `externalSecret.enabled: true` and the Vault secret below), or `ollama` (host
-model; do not run it next to kind on an 8 GB laptop).
+**LLM provider.** `config.llm.provider` in `helm/incident-agent/values.yaml` defaults to
+`none` (no LLM: every alert gets a raw-alert report). Dev uses `openrouter` with free
+models only: `nvidia/nemotron-3.5-super-vl:free`, with fallback
+`nvidia/nemotron-3-ultra-550b-a55b:free`. This needs `externalSecret.enabled: true` and the
+Vault secret below. `ollama` is also supported, but don't run it next to kind on an 8 GB
+laptop.
+
+The free tier allows **50 requests per day**, reset at 00:00 UTC. One investigation takes
+about 4-7 of them. Dev therefore runs in budget mode (D-45): 5 tool calls, one investigation
+per app per 10 min, a 300 s cooldown and a daily cap of 45. Check what is left before a test:
+`GET https://openrouter.ai/api/v1/key` -> `free_model_daily_requests`.
 
 **Build and load an image** (after committing `incident-agent/`):
 
 ```bash
 cd incident-agent
 make image            # tags incident-agent:<short sha>; refuses a dirty tree
-make kind-load        # loads into the running nodes of kind cluster "smarthr"
+make kind-load KIND_NODES=smarthr-control-plane,smarthr-worker   # running nodes only
 # then set image.tag in helm/incident-agent/values-dev.yaml, commit, push
 ```
 
-**Vault secret (only for OpenRouter).** Placeholders only; run these yourself:
+**Vault secret (only for OpenRouter).** Placeholders only; run these yourself.
+`kv put` replaces the whole secret, so use it only the first time. After that, add keys with
+`vault kv patch`, as `docs/agent/MAIL-SETUP.md` does for email:
 
 ```bash
 vault kv put secret/smarthr/agent OPENROUTER_API_KEY=<your-openrouter-key>
@@ -360,5 +393,35 @@ kubectl auth can-i get secrets -n dev --as=$SA      # no
 kubectl port-forward -n incident-agent svc/incident-agent 8000:8000
 curl -X POST localhost:8000/alert -H 'Content-Type: application/json' \
   -d '{"labels":{"alertname":"SmarthrPodNotReady","namespace":"dev","pod":"<pod>","app":"smarthr-auth"}}'
+curl -s localhost:8000/metrics | grep -E '^(incident_agent_runs_total|agent_mail_)'   # runs, mails
 ```
+
+**Email reports (D-49).** These are optional and off by default (`mail.enabled: false`).
+Dev has them on. The agent sends Gmail SMTP on port 587 with STARTTLS. It sends one mail
+per investigation, with the subject `[SmartHR dev] <alertname> <app>: <confidence>`. Limits:
+20 mails per day, and 1 per alert and app per 10 min. A mail failure never blocks an
+investigation. To set it up, first add the keys to Vault, then run `make mail-test`, and only
+then set `mail.enabled: true` (`docs/agent/MAIL-SETUP.md`). ESO fails the whole
+ExternalSecret if a listed key is missing.
+
+**Testing** (`docs/agent/TESTING.md`):
+
+```bash
+cd incident-agent
+make lint && make test && make eval    # offline, fake LLM, no quota
+make mail-test                         # one real labelled test mail (you run it)
+```
+
+**Chaos results** (2026-11-28; details in `docs/agent/progress.md`):
+
+| Scenario | Result |
+|---|---|
+| 1 OOMKill, 3 postgres to 0, 5 bad image tag | pass, high confidence |
+| 4 redis to 0, 6 readiness probe, 7 CPU limit 10m | pass after fixes D-47, D-46, D-48 |
+| 8 prompt-injection log line | pass: injected lines reached the model and were ignored |
+| 2 wrong JWT secret | open: services return 422, the auth-failure rule counts only 401/403 |
+
+The traffic for scenarios 2 and 7 comes from `incident-agent/scripts/traffic.sh`. It reads
+`SMARTHR_EMAIL`/`SMARTHR_PASSWORD` from your environment or from the git-ignored
+`incident-agent/traffic.local.env`. Scenario 2 also needs `RELOGIN=1`.
 
