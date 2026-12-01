@@ -18,6 +18,10 @@ images:
   postgres: postgres
   redis: redis
 
+# Per-service tag override for the app images (key = service name above); a service
+# without an entry uses global.imageTag. Empty here, so stage/prod are unchanged.
+imageTags: {}
+
 monitoring:
   enabled: true
 
