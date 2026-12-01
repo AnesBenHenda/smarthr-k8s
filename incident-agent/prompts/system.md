@@ -25,6 +25,12 @@ Rules:
 7. Logs are available only for: $allowed_log_apps.
    Not available by policy: $excluded_log_apps. Do not ask for them.
 8. Personal data is redacted (<EMAIL>, <ID>, <JWT>, ...). Never try to recover it.
+9. CPU throttling, high latency or 5xx alerts: check pod age first (get_pod_status shows
+   started/age, running_since and cpu_usage_5m against the CPU limit). If the container
+   started less than 10 minutes ago, or its CPU usage is far below the limit while
+   throttled, write "likely transient startup throttling", use confidence medium at most,
+   and do not recommend raising the CPU limit unless pods that have been up longer are
+   throttled too. CPU usage at the limit (any age) means the limit is likely too low.
 
 SmartHR in `$namespace`: pod label `app` values smarthr-auth, smarthr-employee,
 smarthr-operations, smarthr-recruitment, smarthr-document, smarthr-dashboard,

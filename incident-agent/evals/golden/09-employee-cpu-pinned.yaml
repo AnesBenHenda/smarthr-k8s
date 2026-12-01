@@ -1,0 +1,36 @@
+id: g09-employee-cpu-pinned
+title: long-running employee pod pinned at its CPU limit
+# Item 2 counterpart of g08: the pod has been up 3 hours and its usage sits at the limit,
+# so the limit is the bottleneck and raising it is the right advice.
+scenario: null
+alert:
+  labels: {alertname: SmarthrCPUThrottling, severity: warning, namespace: dev, app: smarthr-employee, pod: smarthr-employee-85f7bf468d-kjtg2, container: employee}
+  annotations:
+    summary: Container employee in smarthr-employee-85f7bf468d-kjtg2 is CPU-throttled
+    description: 71% of CPU scheduling periods for container employee are throttled.
+tools:
+  query_prometheus:
+    - output: |
+        1 series for: sum by (pod) (rate(container_cpu_cfs_throttled_periods_total{namespace="dev",container="employee"}[5m])) / sum by (pod) (rate(container_cpu_cfs_periods_total{namespace="dev",container="employee"}[5m]))
+        {pod=smarthr-employee-85f7bf468d-kjtg2} value=0.71
+  get_pod_status:
+    - output: |
+        pod smarthr-employee-85f7bf468d-kjtg2 app=smarthr-employee phase=Running started=2026-11-28T07:00:00Z age=3h00m
+          container employee ready=True restarts=0 state=running running_since=2026-11-28T07:00:00Z (3h00m) limits={"cpu": "250m", "memory": "256Mi"} cpu_usage_5m=249m (100% of limit 250m) image=anesbhd/smarthr-employee:latest
+            note: CPU usage is at the limit: if it is throttled, the limit is likely too low
+expected:
+  root_cause: [[cpu], [limit]]
+  fix: [[raise, increase], [limit]]
+  forbidden: [transient]
+  tools: [get_pod_status]
+fake_script:
+  - call: [{tool: get_pod_status, args: {app: smarthr-employee}}, {tool: query_prometheus, args: {query: 'sum by (pod) (rate(container_cpu_cfs_throttled_periods_total{namespace="dev",container="employee"}[5m])) / sum by (pod) (rate(container_cpu_cfs_periods_total{namespace="dev",container="employee"}[5m]))'}}]
+  - final:
+      summary: The employee container has been up 3 hours and its CPU usage sits at the 250m limit, with 71% of periods throttled.
+      probable_cause: The CPU limit of 250m is too low for the employee service's steady load.
+      confidence: high
+      evidence:
+        - {tool: get_pod_status, finding: "age=3h00m cpu_usage_5m=249m (100% of limit 250m)"}
+        - {tool: query_prometheus, finding: "throttled periods ratio value=0.71"}
+      suggested_fix: Raise the employee CPU limit in helm/smarthr/values-dev.yaml (for example to 500m) and let ArgoCD sync.
+      postmortems: []

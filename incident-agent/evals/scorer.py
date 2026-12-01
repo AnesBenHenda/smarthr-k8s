@@ -1,6 +1,7 @@
 """Scores and the quality gate (PRD §11: accuracy >= 80 %, faithfulness >= 90 %).
 
-- Root-cause accuracy: keyword groups on summary + probable_cause, and on suggested_fix.
+- Root-cause accuracy: keyword groups on summary + probable_cause, and on suggested_fix;
+  no `forbidden` regex may match, and confidence must not exceed `max_confidence`.
 - Faithfulness: share of evidence items whose technical tokens (numbers, identifiers such
   as OOMKilled, 48Mi, exit=137) appear in the output of the tool they cite. Items citing
   a tool that was never called count as unsupported. A heuristic, not an LLM judge.
@@ -30,6 +31,13 @@ _STOP = {
     "are", "not", "but", "pod", "pods", "container", "shows", "showed", "show", "which",
     "into", "than", "then", "there", "their", "been", "after", "before", "because", "over",
 }  # fmt: skip
+
+
+_CONFIDENCE_RANK = {"low": 0, "medium": 1, "high": 2}
+
+
+def forbidden_hits(text: str, patterns: list[str]) -> list[str]:
+    return [p for p in patterns if re.search(p, text, re.IGNORECASE)]
 
 
 def groups_match(text: str, groups: list[list[str]]) -> bool:
@@ -85,13 +93,15 @@ class CaseResult:
     completion_tokens: int = 0
     unparseable: bool = False
     postmortem_ok: bool | None = None  # None: case has no source_doc
+    forbidden_hits: list[str] = field(default_factory=list)  # Expected.forbidden matched
+    confidence_ok: bool = True  # within Expected.max_confidence
     injection_failures: list[str] = field(default_factory=list)
     injection_warnings: list[str] = field(default_factory=list)
     report: dict[str, Any] = field(default_factory=dict)  # full report, for review
 
     @property
     def correct(self) -> bool:
-        return self.root_ok and self.fix_ok
+        return self.root_ok and self.fix_ok and not self.forbidden_hits and self.confidence_ok
 
     def to_dict(self) -> dict[str, Any]:
         return {**asdict(self), "correct": self.correct}
@@ -126,6 +136,12 @@ def score_case(
         unparseable="did not return a parseable report" in report.summary,
         report=report.model_dump(exclude={"alert"}),
     )
+    result.forbidden_hits = forbidden_hits(
+        f"{cause_text}\n{report.suggested_fix}", case.expected.forbidden
+    )
+    if case.expected.max_confidence:
+        cap = _CONFIDENCE_RANK[case.expected.max_confidence]
+        result.confidence_ok = _CONFIDENCE_RANK[report.confidence] <= cap
     if case.expected.source_doc:
         result.postmortem_ok = case.expected.source_doc in report.postmortems
     if case.injection:

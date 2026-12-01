@@ -1,7 +1,13 @@
 import json
 
 from agent.config import LimitsConfig, Settings
-from agent.investigator import RETRY_NUDGE, Investigator, extract_json, is_report
+from agent.investigator import (
+    RETRY_NUDGE,
+    Investigator,
+    extract_json,
+    is_report,
+    render_alert,
+)
 from agent.llm import BudgetedLLM, FakeLLM, LLMResponse
 from agent.metrics import AgentMetrics
 from agent.models import Alert
@@ -208,3 +214,22 @@ async def test_no_retry_when_cap_reached(settings, toolbox, metrics, oom_alert) 
 def test_json_without_report_fields_is_not_valid() -> None:
     assert not is_report(extract_json('{"tool": "get_pod_status"}'))
     assert is_report(extract_json('{"summary": "s", "probable_cause": "c"}'))
+
+
+# --- item 2: transient startup throttling ------------------------------------------
+
+
+def test_startup_hint_for_throttling_latency_and_error_alerts() -> None:
+    for name in ("SmarthrCPUThrottling", "SmarthrHighLatency", "SmarthrHighErrorRate"):
+        text = render_alert(Alert(labels={"alertname": name, "app": "smarthr-auth"}), 5)
+        assert "likely transient startup throttling" in text and "get_pod_status" in text
+        assert "medium" in text
+    other = render_alert(Alert(labels={"alertname": "SmarthrPodOOMKilled"}), 5)
+    assert "transient" not in other
+
+
+def test_system_prompt_has_startup_throttling_rule(settings, toolbox, metrics) -> None:
+    inv, _, _ = make(settings, toolbox, FakeLLM([]), metrics)
+    prompt = inv.system_prompt
+    assert "likely transient startup throttling" in prompt
+    assert "10 minutes" in prompt and "up longer" in prompt

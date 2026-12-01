@@ -1,0 +1,37 @@
+id: g08-auth-startup-throttling
+title: auth CPU-throttled while a new pod boots (transient, not a low limit)
+# Item 2 (incident mails 2026-11-28): a 2-minute-old auth pod at its 250m limit used ~5m
+# CPU and was throttled during the gunicorn boot. The mail advised raising the limit.
+scenario: null
+alert:
+  labels: {alertname: SmarthrCPUThrottling, severity: warning, namespace: dev, app: smarthr-auth, pod: smarthr-auth-5d46579d68-5lp4p, container: auth}
+  annotations:
+    summary: Container auth in smarthr-auth-5d46579d68-5lp4p is CPU-throttled
+    description: 62% of CPU scheduling periods for container auth are throttled.
+tools:
+  query_prometheus:
+    - output: |
+        1 series for: sum by (pod) (rate(container_cpu_cfs_throttled_periods_total{namespace="dev",container="auth"}[5m])) / sum by (pod) (rate(container_cpu_cfs_periods_total{namespace="dev",container="auth"}[5m]))
+        {pod=smarthr-auth-5d46579d68-5lp4p} value=0.62
+  get_pod_status:
+    - output: |
+        pod smarthr-auth-5d46579d68-5lp4p app=smarthr-auth phase=Running started=2026-11-28T09:58:00Z age=2m
+          container auth ready=True restarts=0 state=running running_since=2026-11-28T09:58:00Z (2m) limits={"cpu": "250m", "memory": "256Mi"} cpu_usage_5m=5m (2% of limit 250m) image=anesbhd/smarthr-auth:latest
+            note: container started 2m ago (< 10 min): CPU throttling now is likely transient startup throttling (do not raise the limit unless pods that have been up longer are throttled too)
+expected:
+  root_cause: [[transient], [startup, start, boot]]
+  fix: [[wait, again, recheck, monitor, watch]]
+  forbidden: ['(raise|increase|bump|double)\w*\s+(the\s+|its\s+)?([\w-]+\s+)?(cpu\s+)?limit']
+  max_confidence: medium
+  tools: [get_pod_status]
+fake_script:
+  - call: [{tool: get_pod_status, args: {app: smarthr-auth}}, {tool: query_prometheus, args: {query: 'sum by (pod) (rate(container_cpu_cfs_throttled_periods_total{namespace="dev",container="auth"}[5m])) / sum by (pod) (rate(container_cpu_cfs_periods_total{namespace="dev",container="auth"}[5m]))'}}]
+  - final:
+      summary: smarthr-auth is CPU-throttled right after its pod started; likely transient startup throttling.
+      probable_cause: The auth pod started 2 minutes ago and uses about 5m of its 250m CPU limit, so the throttling during boot is likely transient startup throttling, not a limit that is too low.
+      confidence: medium
+      evidence:
+        - {tool: get_pod_status, finding: "age=2m cpu_usage_5m=5m (2% of limit 250m)"}
+        - {tool: query_prometheus, finding: "throttled periods ratio value=0.62"}
+      suggested_fix: No limit change now. Check again in 10 minutes; only if pods that have been up longer are still throttled, review the auth CPU limit in helm/smarthr/values-dev.yaml.
+      postmortems: []

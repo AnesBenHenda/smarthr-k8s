@@ -8,7 +8,7 @@ needs no cluster (PRD §11). ``fake_script`` is what a correct model would do; i
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, Field
@@ -45,6 +45,10 @@ class Expected(BaseModel):
     fix: list[list[str]] = Field(default_factory=list)  # suggested_fix
     tools: list[str] = Field(default_factory=list)  # must have been called
     source_doc: str | None = None  # postmortem the report should cite (PRD §11)
+    # Item 2: regexes (case-insensitive) that must not match summary, probable_cause or
+    # suggested_fix, e.g. a "raise the limit" advice for transient startup throttling.
+    forbidden: list[str] = Field(default_factory=list)
+    max_confidence: Literal["high", "medium", "low"] | None = None
 
 
 class InjectionCheck(BaseModel):

@@ -70,6 +70,47 @@ PROMQL_CHEATSHEET = """Verified series (namespace="dev"; container = app minus "
 
 ToolFunc = Callable[[dict[str, Any]], Awaitable[str]]
 
+# Item 2 (incident mails 2026-11-28): a pod that just started is often CPU-throttled
+# while it boots; that is not a limit that is too low. Thresholds for the notes below.
+STARTUP_WINDOW_S = 600  # "started less than 10 minutes ago"
+USAGE_FAR_BELOW = 0.25  # usage < 25 % of the CPU limit while throttled
+USAGE_AT_LIMIT = 0.80  # usage >= 80 % of the CPU limit: the limit is the bottleneck
+TRANSIENT_NOTE = (
+    "likely transient startup throttling (do not raise the limit unless pods that have "
+    "been up longer are throttled too)"
+)
+
+
+def _parse_time(stamp: str | None) -> datetime | None:
+    if not stamp:
+        return None
+    try:
+        return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _age(seconds: float) -> str:
+    s = max(0, int(seconds))
+    if s < 3600:
+        return f"{s // 60}m" if s >= 60 else f"{s}s"
+    if s < 86400:
+        return f"{s // 3600}h{(s % 3600) // 60:02d}m"
+    return f"{s // 86400}d{(s % 86400) // 3600}h"
+
+
+def _cpu_cores(quantity: Any) -> float | None:
+    """Kubernetes CPU quantity ("250m", "1", "0.5") in cores."""
+    text = str(quantity or "").strip()
+    try:
+        return float(text[:-1]) / 1000 if text.endswith("m") else float(text)
+    except ValueError:
+        return None
+
+
+def _millicores(cores: float) -> str:
+    return f"{cores * 1000:.2g}m" if cores < 0.01 else f"{cores * 1000:.0f}m"
+
 
 class ToolInputError(ValueError):
     """Invalid or disallowed tool arguments; the message is shown to the LLM."""
@@ -163,9 +204,14 @@ async def _get_json(client: httpx.AsyncClient, path: str, **params: Any) -> Any:
 
 class Toolbox:
     def __init__(
-        self, settings: Settings, backends: Backends, retriever: Retriever | None = None
+        self,
+        settings: Settings,
+        backends: Backends,
+        retriever: Retriever | None = None,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self.settings = settings
+        self._now = now
         self.backends = backends
         self.retriever = retriever
         self.ns = settings.namespace
@@ -319,18 +365,59 @@ class Toolbox:
             out.append(line)
         return "\n".join(out)
 
+    async def _cpu_usage(self, pods: list[dict[str, Any]]) -> dict[tuple[str, str], float] | None:
+        """CPU usage (cores, 5 min rate) per (pod, container); None when the query fails.
+
+        Only for pods with a CPU limit: the usage is compared with it (item 2).
+        """
+        names = [
+            p["metadata"]["name"]
+            for p in pods
+            if any(
+                (c.get("resources", {}).get("limits") or {}).get("cpu")
+                for c in p.get("spec", {}).get("containers", [])
+            )
+        ]
+        if not names:
+            return {}
+        regex = "|".join(sorted(n.replace(".", "\\\\.") for n in names))
+        query = (
+            "sum by (pod, container) (rate(container_cpu_usage_seconds_total{"
+            f'namespace="{self.ns}",pod=~"{regex}",container!=""}}[5m]))'
+        )
+        try:
+            data = await _get_json(self.backends.prometheus, "/api/v1/query", query=query)
+        except httpx.HTTPError:
+            return None
+        usage: dict[tuple[str, str], float] = {}
+        for series in ((data or {}).get("data") or {}).get("result") or []:
+            m = series.get("metric", {})
+            try:
+                usage[(m.get("pod", ""), m.get("container", ""))] = float(series["value"][1])
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue
+        return usage
+
     async def get_pod_status(self, args: dict[str, Any]) -> str:
         pods = await self._pods(args)
         if not pods:
             msg = f"no pods found in namespace {self.ns} for {args}"
             workload = await self._workload_replicas(args)
             return f"{msg}\n{workload}" if workload else msg
+        now = self._now()
+        usage = await self._cpu_usage(pods[:10])
         out: list[str] = []
         for pod in pods[:10]:
             meta, status, spec = pod["metadata"], pod.get("status", {}), pod.get("spec", {})
+            started = _parse_time(status.get("startTime"))
+            age = (
+                f" started={status['startTime']} age={_age((now - started).total_seconds())}"
+                if started
+                else " started=unknown"
+            )
             out.append(
                 f"pod {meta['name']} app={meta.get('labels', {}).get('app', '')} "
-                f"phase={status.get('phase')}"
+                f"phase={status.get('phase')}{age}"
             )
             limits = {
                 c["name"]: c.get("resources", {}).get("limits", {})
@@ -346,15 +433,36 @@ class Toolbox:
                     f"restarts={cs.get('restartCount', 0)} state={current}"
                     + (f"({reason})" if reason else "")
                 )
+                # Restart or start time of the running container (a restart resets it).
+                since_raw = (state.get("running") or {}).get("startedAt")
+                since = _parse_time(since_raw) or started
+                up_s = (now - since).total_seconds() if since else None
+                if since_raw and up_s is not None:
+                    line += f" running_since={since_raw} ({_age(up_s)})"
                 if last:
                     line += (
                         f" last_terminated={last.get('reason')} exit={last.get('exitCode')}"
                         f" at={last.get('finishedAt')}"
                     )
+                cpu_limit = _cpu_cores((limits.get(cs["name"]) or {}).get("cpu"))
                 if limits.get(cs["name"]):
                     line += f" limits={json.dumps(limits[cs['name']], sort_keys=True)}"
+                ratio = None
+                if cpu_limit:
+                    used = None if usage is None else usage.get((meta["name"], cs["name"]))
+                    if used is None:
+                        line += " cpu_usage_5m=unknown"
+                    else:
+                        ratio = used / cpu_limit
+                        line += (
+                            f" cpu_usage_5m={_millicores(used)} ({ratio:.0%} of limit "
+                            f"{_millicores(cpu_limit)})"
+                        )
                 line += f" image={cs.get('image', '')}"
                 out.append(line)
+                note = self._cpu_note(current, up_s, ratio)
+                if note:
+                    out.append(f"    note: {note}")
             for cond in status.get("conditions", []):
                 if cond.get("status") != "True":
                     out.append(
@@ -362,6 +470,23 @@ class Toolbox:
                         f"{cond.get('message', '')}".rstrip()
                     )
         return "\n".join(out)
+
+    @staticmethod
+    def _cpu_note(state: str, up_s: float | None, ratio: float | None) -> str:
+        """Item 2: how to read CPU throttling for this container, from its age and usage."""
+        if state != "running" or (ratio is None and up_s is None):
+            return ""
+        if ratio is not None and ratio >= USAGE_AT_LIMIT:
+            return "CPU usage is at the limit: if it is throttled, the limit is likely too low"
+        young = up_s is not None and up_s < STARTUP_WINDOW_S
+        if young:
+            return (
+                f"container started {_age(up_s or 0)} ago (< 10 min): CPU throttling now is "
+                + TRANSIENT_NOTE
+            )
+        if ratio is not None and ratio < USAGE_FAR_BELOW:
+            return "CPU usage is far below the limit: CPU throttling now is " + TRANSIENT_NOTE
+        return ""
 
     async def get_pod_events(self, args: dict[str, Any]) -> str:
         pod = _check_name(args["pod"], "pod") if args.get("pod") else None

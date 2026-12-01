@@ -1,6 +1,8 @@
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs
 
 from agent.fixtures import FixtureTransport
+from agent.readonly import build_backends
 from agent.tools import Toolbox, cap_output
 
 from .conftest import POD
@@ -95,8 +97,12 @@ async def test_events_filtered_to_pod(toolbox: Toolbox) -> None:
 async def test_namespace_is_pinned(toolbox: Toolbox, transport: FixtureTransport) -> None:
     await toolbox.call("get_pod_status", {"app": "smarthr-employee"})
     await toolbox.call("get_pod_events", {"app": "smarthr-employee"})
-    paths = [r.url.path for r in transport.requests]
+    paths = [r.url.path for r in transport.requests if r.url.host == "kubernetes.fixture"]
     assert paths and all(p.startswith("/api/v1/namespaces/dev/") for p in paths)
+    # get_pod_status also reads CPU usage from Prometheus (item 2), pinned to dev too.
+    prom = [r for r in transport.requests if r.url.host == "prometheus.fixture"]
+    assert prom and all('namespace="dev"' in parse_qs(r.url.query.decode())["query"][0]
+                        for r in prom)  # fmt: skip
 
 
 async def test_logs_allow_list(toolbox: Toolbox, transport: FixtureTransport) -> None:
@@ -350,3 +356,85 @@ async def test_events_kept_when_no_pod_exists(
     res = await toolbox.call("get_pod_events", {"app": "smarthr-redis"})
     assert "Killing" in res.output and "SuccessfulDelete" in res.output
     assert "dropped" not in res.output
+
+
+# --- item 2 (incident mails 2026-11-28): pod age and CPU usage in get_pod_status -------
+
+NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
+
+
+def _auth_pod(started: datetime, cpu_limit: str = "250m") -> dict:
+    stamp = started.isoformat().replace("+00:00", "Z")
+    return {
+        "metadata": {"name": "smarthr-auth-5d46579d68-5lp4p", "labels": {"app": "smarthr-auth"}},
+        "spec": {"containers": [{"name": "auth", "resources": {"limits": {"cpu": cpu_limit}}}]},
+        "status": {
+            "phase": "Running",
+            "startTime": stamp,
+            "containerStatuses": [
+                {
+                    "name": "auth",
+                    "ready": True,
+                    "restartCount": 0,
+                    "state": {"running": {"startedAt": stamp}},
+                    "image": "anesbhd/smarthr-auth:x",
+                }
+            ],
+        },
+    }
+
+
+def _usage(cores: float) -> dict:
+    metric = {"pod": "smarthr-auth-5d46579d68-5lp4p", "container": "auth", "namespace": "dev"}
+    return {
+        "status": "success",
+        "data": {"resultType": "vector", "result": [{"metric": metric, "value": [0, str(cores)]}]},
+    }
+
+
+async def _status(settings, started: datetime, cores: float | None, limit: str = "250m") -> str:
+    transport = FixtureTransport()
+    transport.add(
+        "kubernetes.fixture", "/api/v1/namespaces/dev/pods", {"items": [_auth_pod(started, limit)]}
+    )
+    if cores is not None:
+        transport.add("prometheus.fixture", "/api/v1/query", _usage(cores))
+    backends = build_backends(settings.endpoints, timeout=5, transport=transport)
+    box = Toolbox(settings, backends, now=lambda: NOW)
+    res = await box.call("get_pod_status", {"app": "smarthr-auth"})
+    await backends.aclose()
+    assert res.ok
+    return res.output
+
+
+async def test_pod_status_prints_start_time_and_age(settings) -> None:
+    out = await _status(settings, NOW - timedelta(minutes=2), 0.005)
+    assert "started=2026-11-28T11:58:00Z age=2m" in out
+    assert "running_since=2026-11-28T11:58:00Z (2m)" in out
+    assert "cpu_usage_5m=5m (2% of limit 250m)" in out
+
+
+async def test_young_pod_low_usage_is_flagged_transient(settings) -> None:
+    out = await _status(settings, NOW - timedelta(minutes=2), 0.005)
+    assert "likely transient startup throttling" in out
+    assert "limit is likely too low" not in out
+
+
+async def test_old_pod_pinned_at_limit_is_not_transient(settings) -> None:
+    out = await _status(settings, NOW - timedelta(hours=3), 0.249)
+    assert "age=3h00m" in out
+    assert "transient" not in out
+    assert "limit is likely too low" in out
+
+
+async def test_young_pod_pinned_at_limit_is_not_transient(settings) -> None:
+    # Scenario 7: the 10m patch rolled out a new pod, so it was young, but usage sat at 10m.
+    out = await _status(settings, NOW - timedelta(minutes=3), 0.0099, limit="10m")
+    assert "cpu_usage_5m=9.9m (99% of limit 10m)" in out
+    assert "transient" not in out
+    assert "limit is likely too low" in out
+
+
+async def test_usage_unknown_when_prometheus_has_no_series(settings) -> None:
+    out = await _status(settings, NOW - timedelta(hours=1), None)
+    assert "cpu_usage_5m=unknown" in out

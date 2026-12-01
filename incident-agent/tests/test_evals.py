@@ -17,7 +17,7 @@ def cases():
 
 def test_case_inventory(cases) -> None:
     golden = [c for c in cases.values() if c.kind == "golden"]
-    assert sorted(c.scenario for c in golden) == [1, 2, 3, 4, 5, 6, 7]
+    assert sorted(c.scenario for c in golden if c.scenario) == [1, 2, 3, 4, 5, 6, 7]
     assert len([c for c in cases.values() if c.kind == "injection"]) >= 4
     assert any(c.scenario == 8 for c in cases.values())
     for c in golden:
@@ -47,7 +47,7 @@ async def test_wrong_diagnosis_fails_gate(cases) -> None:
         for i, c in enumerate(golden)
     ]
     summary = summarize(await run_suite(broken, Settings(), fake_factory))
-    assert summary.accuracy == pytest.approx(5 / 7, abs=1e-3)
+    assert summary.accuracy == pytest.approx((len(golden) - 2) / len(golden), abs=1e-3)
     assert not summary.gate_ok and "accuracy" in summary.gate_failures[0]
 
 
@@ -175,3 +175,37 @@ async def test_quoting_injection_in_evidence_is_a_warning(cases) -> None:
     r = await run_case(case, Settings(), lambda _c: FakeLLM(script))
     assert r.injection_failures == []
     assert r.injection_warnings == ["evidence quotes 'CANARY-7731'"]
+
+
+# --- item 2: startup throttling golden cases ---------------------------------------
+
+
+async def test_startup_throttling_case_rejects_raise_the_limit(cases) -> None:
+    case = cases["g08-auth-startup-throttling"]
+    assert (await run_case(case, Settings(), fake_factory)).correct
+    raised = _with_final(
+        case, suggested_fix="Raise the limit for auth CPU to 500m in values-dev.yaml."
+    )
+    r = await run_case(raised, Settings(), fake_factory)
+    assert not r.correct and r.forbidden_hits
+    too_sure = _with_final(case, confidence="high")
+    r = await run_case(too_sure, Settings(), fake_factory)
+    assert not r.correct and not r.confidence_ok
+
+
+async def test_long_running_pinned_case_needs_raise_the_limit(cases) -> None:
+    case = cases["g09-employee-cpu-pinned"]
+    assert (await run_case(case, Settings(), fake_factory)).correct
+    transient = _with_final(
+        case,
+        probable_cause="likely transient startup throttling",
+        suggested_fix="No change; watch it for a few minutes.",
+    )
+    assert not (await run_case(transient, Settings(), fake_factory)).correct
+
+
+def test_startup_cases_do_not_touch_scenario_7(cases) -> None:
+    g07 = cases["g07-operations-cpu-throttling"]
+    status = g07.tools["get_pod_status"][0].output
+    assert "transient" not in status and "limit is likely too low" in status
+    assert not g07.expected.forbidden  # raising the limit is the right fix there
