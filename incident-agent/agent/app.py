@@ -44,17 +44,33 @@ def create_app(runtime: Runtime) -> FastAPI:
 
     @app.post("/alert", status_code=202)
     async def post_alert(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:  # noqa: B008
-        # Accepts one Prometheus alert, or an envelope {"alerts": [...]} (D-16).
+        # Accepts one Prometheus alert, or an envelope {"alerts": [...]} (D-16). The
+        # Alertmanager webhook (D-56) sends that envelope too; its alerts carry `status`
+        # and `startsAt` (used as activeAt), and `resolved` ones are never investigated.
         raw = payload.get("alerts") if isinstance(payload.get("alerts"), list) else [payload]
+        raw = [
+            {**a, "activeAt": a["startsAt"]}
+            if isinstance(a, dict) and a.get("startsAt") and not a.get("activeAt")
+            else a
+            for a in raw
+        ]
         try:
             alerts = [Alert.model_validate(a) for a in raw]
         except ValidationError as exc:
             raise HTTPException(422, "invalid alert payload") from exc
-        in_ns = [a for a in alerts if a.namespace == runtime.settings.namespace]
+        resolved = [isinstance(r, dict) and r.get("status") == "resolved" for r in raw]
+        in_ns = [
+            a
+            for a, gone in zip(alerts, resolved, strict=True)
+            if a.namespace == runtime.settings.namespace and not gone
+        ]
         statuses: dict[str, str] = dict(runtime.dispatcher.submit_batch(in_ns, "api"))
         results = []
-        for alert in alerts:
-            if alert.namespace != runtime.settings.namespace:
+        for alert, gone in zip(alerts, resolved, strict=True):
+            if gone:
+                runtime.metrics.alerts_skipped.labels("resolved").inc()
+                status = "ignored_resolved"
+            elif alert.namespace != runtime.settings.namespace:
                 runtime.metrics.alerts_skipped.labels("namespace").inc()
                 status = "rejected_namespace"
             else:

@@ -1,6 +1,7 @@
 """Dispatcher (dedup, concurrency, queue), poller and the FastAPI app."""
 
 import asyncio
+import time
 
 from fastapi.testclient import TestClient
 
@@ -273,3 +274,80 @@ async def test_poller_passes_pending_as_context_only() -> None:
 def test_default_limits_unchanged() -> None:
     limits = LimitsConfig()
     assert (limits.max_tool_calls, limits.dedup_by, limits.global_cooldown_s) == (8, "alert", 0.0)
+
+
+# --- Alertmanager webhook (D-56): same /alert endpoint, resolved alerts are ignored ----
+
+
+def _am_alert(name: str, status: str = "firing", app: str = "smarthr-redis") -> dict:
+    return {
+        "status": status,
+        "labels": {"alertname": name, "namespace": "dev", "app": app, "severity": "critical"},
+        "annotations": {"summary": "x"},
+        "startsAt": "2026-12-01T22:00:00.123Z",
+        "endsAt": "0001-01-01T00:00:00Z",
+        "generatorURL": "http://prometheus/graph",
+        "fingerprint": "abc123",
+    }
+
+
+def _wait_reports(sink: MemorySink, n: int, timeout_s: float = 3.0) -> None:
+    """Shutdown does not wait for a running investigation; wait for it explicitly."""
+    end = time.monotonic() + timeout_s
+    while len(sink.reports) < n and time.monotonic() < end:
+        time.sleep(0.01)
+
+
+def _runtime(tmp_path, sink: MemorySink):
+    settings = Settings(endpoints=FIXTURE_ENDPOINTS, poller=PollerConfig(enabled=False))
+    return build_runtime(
+        settings,
+        llm=FakeLLM(lambda _m: final([])),
+        transport=FixtureTransport(),
+        sinks=[sink],
+        trace_dir=tmp_path,
+    )
+
+
+def test_alertmanager_webhook_is_accepted_with_start_time(tmp_path) -> None:
+    sink = MemorySink()
+    body = {
+        "version": "4",
+        "status": "firing",
+        "receiver": "incident-agent",
+        "alerts": [_am_alert("SmarthrStatefulSetUnavailable")],
+    }
+    with TestClient(create_app(_runtime(tmp_path, sink))) as client:
+        res = client.post("/alert", json=body)
+        assert res.status_code == 202
+        assert res.json()["results"][0]["status"] == "accepted"
+        _wait_reports(sink, 1)
+    assert len(sink.reports) == 1
+    assert sink.reports[0].alert.activeAt == "2026-12-01T22:00:00.123Z"  # from startsAt
+
+
+def test_resolved_alerts_are_ignored(tmp_path) -> None:
+    sink = MemorySink()
+    body = {
+        "status": "resolved",
+        "alerts": [
+            _am_alert("SmarthrStatefulSetUnavailable", status="resolved"),
+            _am_alert("SmarthrPodOOMKilled", app="smarthr-employee"),
+        ],
+    }
+    with TestClient(create_app(_runtime(tmp_path, sink))) as client:
+        results = client.post("/alert", json=body).json()["results"]
+        assert [r["status"] for r in results] == ["ignored_resolved", "accepted"]
+        assert 'reason="resolved"' in client.get("/metrics").text
+        _wait_reports(sink, 1)
+    assert [r.alert.alertname for r in sink.reports] == ["SmarthrPodOOMKilled"]
+
+
+def test_only_resolved_means_no_investigation(tmp_path) -> None:
+    sink = MemorySink()
+    body = {"alerts": [_am_alert("SmarthrStatefulSetUnavailable", status="resolved")]}
+    with TestClient(create_app(_runtime(tmp_path, sink))) as client:
+        res = client.post("/alert", json=body)
+        assert res.status_code == 202
+        assert res.json()["results"][0]["status"] == "ignored_resolved"
+    assert sink.reports == []
