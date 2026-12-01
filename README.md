@@ -219,20 +219,26 @@ The dev environment includes a full observability stack for the AI incident agen
 
 | Component | Namespace | Purpose |
 |---|---|---|
-| Prometheus + Grafana | `monitoring` | Metrics, dashboards, alerts |
+| Prometheus + Alertmanager | `monitoring` | Metrics, alert rules, push of `Smarthr*` alerts to the incident agent (Grafana is off, see below) |
 | Loki | `logging` | Log aggregation |
 | Fluent Bit | `logging` | Log shipping from all pods |
 | Jaeger | `tracing` | Distributed traces |
 | ESO | `external-secrets` | Vault → K8s Secret sync |
 
-> **Alertmanager is intentionally disabled.** Alerts are routed to the AI incident agent rather than a notification gateway.
+> **Alertmanager only feeds the incident agent.** It routes `Smarthr*` alerts to the agent's `POST /alert` (grouped by namespace and app) and drops everything else; it sends no mail or chat itself. The agent also still polls Prometheus every 30 s as a fallback (D-56).
+>
+> **Grafana is disabled in dev** to save memory (`grafana.enabled: false` in `monitoring/values-dev.yaml`). Its datasources and dashboards stay in Git; to bring it back set `enabled: true` and sync. Until then use the Prometheus and Jaeger UIs below, and query Loki directly (`curl -G http://localhost:3100/loki/api/v1/query_range --data-urlencode 'query={namespace="dev"}'` after `kubectl port-forward -n logging svc/loki 3100:3100`).
 
 ### Port-forward commands
 
 ```bash
-# Grafana UI (dashboards + Loki/Jaeger explore)
-kubectl port-forward -n monitoring svc/monitoring-dev-grafana 3000:80
-# Open: http://localhost:3000  (admin / see grafana-admin secret)
+# Grafana UI: disabled in dev (D-56). After setting grafana.enabled: true again:
+#   kubectl port-forward -n monitoring svc/monitoring-dev-grafana 3000:80
+#   Open: http://localhost:3000  (admin / see grafana-admin secret)
+
+# Alertmanager UI (which alerts it holds and where they were sent)
+kubectl port-forward -n monitoring svc/monitoring-alertmanager 9093:9093
+# Open: http://localhost:9093
 
 # Prometheus UI (PromQL, targets, rules)
 kubectl port-forward -n monitoring svc/monitoring-prometheus 9090:9090
@@ -242,14 +248,8 @@ kubectl port-forward -n monitoring svc/monitoring-prometheus 9090:9090
 kubectl port-forward -n tracing svc/jaeger-collector 16686:16686
 # Open: http://localhost:16686
 
-# Scale Grafana to 0 when not in use (saves ~270 Mi with its sidecars).
-# selfHeal would undo a plain scale, so pause it on monitoring-dev first:
-kubectl patch application monitoring-dev -n argocd --type=merge \
-  -p '{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":false}}}}'
-kubectl scale deploy -n monitoring monitoring-dev-grafana --replicas=0
-# Note: auto-sync still runs on every new commit to the tracked branch and
-# brings Grafana back. To restore Grafana and self-heal, re-apply the app:
-kubectl apply -n argocd -f argo-server/monitoring-dev.yaml
+# To get Grafana back on a bigger machine: set `grafana.enabled: true` in
+# monitoring/values-dev.yaml, push, and let ArgoCD sync (about 250 Mi extra).
 ```
 
 ### Chaos tests and the 1-node kind cluster

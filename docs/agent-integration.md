@@ -63,11 +63,16 @@ kubectl get svc -n tracing jaeger-collector
 
 ---
 
-## 2. Alert intake: polling Prometheus
+## 2. Alert intake: Alertmanager push, with polling as a fallback
 
-Alertmanager is **intentionally disabled** in dev (`alertmanager.enabled: false`)
-to save memory. Prometheus still evaluates the alert rules, and firing alerts are
-available from its API. There is no webhook and nothing is pushed to the agent.
+Since D-56 Alertmanager runs in dev (limit 100 Mi, about 30 Mi used; Grafana was
+switched off to pay for it). It routes `alertname=~"Smarthr.*"` to the agent's
+`POST http://incident-agent.incident-agent.svc:8000/alert` (grouped by `namespace` and
+`app`, `group_wait: 0s`, `send_resolved: false`) and everything else to a null
+receiver. The endpoint takes that envelope, ignores `status: resolved` and uses
+`startsAt` as `activeAt`. The agent still polls Prometheus every 30 s; whichever path
+delivers first wins and the dispatcher dedups the other. The text below describes the
+polling path.
 
 ```
 GET http://monitoring-prometheus.monitoring.svc:9090/api/v1/alerts

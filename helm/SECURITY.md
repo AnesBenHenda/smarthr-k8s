@@ -102,6 +102,8 @@ Each observability namespace has a **default-deny-all** policy. Explicit allows 
 | `logging` | Fluent Bit → Loki (:3100 internal); Grafana → Loki (:3100) | Loki (:3100 internal), k8s API (:443); DNS |
 | `tracing` | `dev` → Jaeger OTLP (:4317/:4318); Grafana → Jaeger query (:16686) | DNS |
 
+Alertmanager (D-56, `monitoring-prometheus-to-alertmanager` and `monitoring-allow-alertmanager`): Prometheus ↔ Alertmanager on :9093 and :8080 (config reloader metrics), and Alertmanager → `incident-agent` on :8000 only. In `incident-agent` the chart policy `incident-agent-allow-alertmanager-webhook` (flag `networkPolicy.alertmanagerWebhook`, on in dev only) allows ingress on :8000 from pods labelled `app.kubernetes.io/name: alertmanager` in `monitoring`. `POST /alert` has no authentication: the network policy is the control. Grafana is disabled in dev (its policies stay in Git, they select no pod while it is off).
+
 ### New egress rule in `dev` namespace
 
 When `otel.enabled: true` (dev only, default: false), backend pods gain egress to the `tracing` namespace on ports 4317 and 4318 for OTLP trace export. This is blocked in stage and prod.
