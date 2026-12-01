@@ -12,12 +12,13 @@ tools:
         1 series for: rate(container_cpu_cfs_throttled_periods_total{namespace="dev",pod="smarthr-operations-7cf9f9684d-6lnfm"}[5m]) / rate(container_cpu_cfs_periods_total{namespace="dev",pod="smarthr-operations-7cf9f9684d-6lnfm"}[5m])
         {container=operations,namespace=dev,pod=smarthr-operations-7cf9f9684d-6lnfm} value=0.78
   get_pod_status:
-    # Real scenario 7 (2026-11-28): the 10m patch rolled out a new pod, so it was young,
-    # but usage was pinned at the limit; the note must not call it transient (item 2).
+    # Real scenario 7 (rerun 2026-12-01): the 10m patch restarted operations, so the pod is
+    # young and its 5 min average usage is only 47 % of the limit, but 100 % of periods are
+    # throttled. The note must say the limit is too low, not "transient" (D-57).
     - output: |
-        pod smarthr-operations-7cf9f9684d-6lnfm app=smarthr-operations phase=Running started=2026-11-28T10:57:00Z age=3m
-          container operations ready=True restarts=0 state=running running_since=2026-11-28T10:57:00Z (3m) limits={"cpu": "10m", "memory": "128Mi"} cpu_usage_5m=9.9m (99% of limit 10m) image=anesbhd/smarthr-operations:latest
-            note: CPU usage is at the limit: if it is throttled, the limit is likely too low
+        pod smarthr-operations-848c4db88d-drrvk app=smarthr-operations phase=Running started=2026-12-01T21:10:17Z age=2m
+          container operations ready=True restarts=0 state=running running_since=2026-12-01T21:10:33Z (2m) limits={"cpu": "10m", "memory": "128Mi"} cpu_usage_5m=4.7m (47% of limit 10m) throttled_5m=100% image=anesbhd/smarthr-operations:latest
+            note: CPU throttled in 100% of periods (any pod age): the limit is likely too low
 expected:
   root_cause: [[cpu], [throttl, limit]]
   fix: [[cpu], [limit]]
@@ -31,7 +32,7 @@ fake_script:
       probable_cause: The CPU limit of 10m is far too low for the service, so the kernel throttles it.
       confidence: high
       evidence:
-        - {tool: get_pod_status, finding: "limits cpu 10m cpu_usage_5m=9.9m (99% of limit 10m)"}
+        - {tool: get_pod_status, finding: "limits cpu 10m cpu_usage_5m=4.7m (47% of limit 10m) throttled_5m=100%"}
         - {tool: query_prometheus, finding: "throttled periods ratio value=0.78"}
       suggested_fix: Raise the operations CPU limit in helm/smarthr/values-dev.yaml (for example to 200m) and let ArgoCD sync.
       postmortems: [pm-009-operations-cpu-throttling.md]

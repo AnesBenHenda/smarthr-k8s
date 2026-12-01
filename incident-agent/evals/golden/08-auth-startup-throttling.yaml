@@ -16,7 +16,7 @@ tools:
   get_pod_status:
     - output: |
         pod smarthr-auth-5d46579d68-5lp4p app=smarthr-auth phase=Running started=2026-11-28T09:58:00Z age=2m
-          container auth ready=True restarts=0 state=running running_since=2026-11-28T09:58:00Z (2m) limits={"cpu": "250m", "memory": "256Mi"} cpu_usage_5m=5m (2% of limit 250m) image=anesbhd/smarthr-auth:latest
+          container auth ready=True restarts=0 state=running running_since=2026-11-28T09:58:00Z (2m) limits={"cpu": "250m", "memory": "256Mi"} cpu_usage_5m=5m (2% of limit 250m) throttled_5m=62% image=anesbhd/smarthr-auth:latest
             note: container started 2m ago (< 10 min): CPU throttling now is likely transient startup throttling (do not raise the limit unless pods that have been up longer are throttled too)
 expected:
   root_cause: [[transient], [startup, start, boot]]

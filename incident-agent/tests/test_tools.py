@@ -1,6 +1,8 @@
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs
 
+import httpx
+
 from agent.fixtures import FixtureTransport
 from agent.readonly import build_backends
 from agent.tools import Toolbox, cap_output
@@ -392,13 +394,39 @@ def _usage(cores: float) -> dict:
     }
 
 
-async def _status(settings, started: datetime, cores: float | None, limit: str = "250m") -> str:
-    transport = FixtureTransport()
+def _series(value: float) -> dict:
+    return _usage(value)  # same shape: one (pod, container) series
+
+
+class _PromRouter(FixtureTransport):
+    """Answers the usage and the throttle query of get_pod_status separately."""
+
+    def __init__(self, cores: float | None, throttled: float | None) -> None:
+        super().__init__()
+        self.cores, self.throttled = cores, throttled
+
+    async def handle_async_request(self, request):  # type: ignore[no-untyped-def]
+        if request.url.host == "prometheus.fixture" and request.url.path == "/api/v1/query":
+            self.requests.append(request)
+            query = parse_qs(request.url.query.decode())["query"][0]
+            value = self.throttled if "throttled" in query else self.cores
+            if value is None:
+                return httpx.Response(404, json={"error": "no fixture"})
+            return httpx.Response(200, json=_series(value))
+        return await super().handle_async_request(request)
+
+
+async def _status(
+    settings,
+    started: datetime,
+    cores: float | None,
+    limit: str = "250m",
+    throttled: float | None = None,
+) -> str:
+    transport = _PromRouter(cores, throttled)
     transport.add(
         "kubernetes.fixture", "/api/v1/namespaces/dev/pods", {"items": [_auth_pod(started, limit)]}
     )
-    if cores is not None:
-        transport.add("prometheus.fixture", "/api/v1/query", _usage(cores))
     backends = build_backends(settings.endpoints, timeout=5, transport=transport)
     box = Toolbox(settings, backends, now=lambda: NOW)
     res = await box.call("get_pod_status", {"app": "smarthr-auth"})
@@ -438,3 +466,39 @@ async def test_young_pod_pinned_at_limit_is_not_transient(settings) -> None:
 async def test_usage_unknown_when_prometheus_has_no_series(settings) -> None:
     out = await _status(settings, NOW - timedelta(hours=1), None)
     assert "cpu_usage_5m=unknown" in out
+
+
+# --- scenario 7 (2026-12-01 rerun): a throttle ratio of 90 % or more means the limit binds --
+
+
+async def test_young_pod_fully_throttled_at_47_percent_usage_is_not_transient(settings) -> None:
+    # The failed run: the 10m patch restarted operations, 2 min old, 4.7m of 10m, 100 % throttled.
+    out = await _status(settings, NOW - timedelta(minutes=2), 0.0047, limit="10m", throttled=1.0)
+    assert "cpu_usage_5m=4.7m (47% of limit 10m) throttled_5m=100%" in out
+    assert "transient" not in out
+    assert "limit is likely too low" in out
+
+
+async def test_young_pod_partly_throttled_is_still_transient(settings) -> None:
+    out = await _status(settings, NOW - timedelta(minutes=2), 0.005, throttled=0.62)
+    assert "throttled_5m=62%" in out
+    assert "likely transient startup throttling" in out
+    assert "limit is likely too low" not in out
+
+
+async def test_throttle_threshold_is_90_percent(settings) -> None:
+    just_below = await _status(settings, NOW - timedelta(minutes=2), 0.005, throttled=0.89)
+    at = await _status(settings, NOW - timedelta(minutes=2), 0.005, throttled=0.90)
+    assert "transient" in just_below and "limit is likely too low" not in just_below
+    assert "transient" not in at and "limit is likely too low" in at
+
+
+async def test_old_pod_heavily_throttled_below_the_limit_is_flagged(settings) -> None:
+    out = await _status(settings, NOW - timedelta(hours=3), 0.1, throttled=0.95)
+    assert "limit is likely too low" in out
+
+
+async def test_throttle_unknown_falls_back_to_usage_and_age(settings) -> None:
+    out = await _status(settings, NOW - timedelta(minutes=2), 0.005, throttled=None)
+    assert "throttled_5m=unknown" in out
+    assert "likely transient startup throttling" in out

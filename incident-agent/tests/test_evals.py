@@ -214,6 +214,8 @@ def test_startup_cases_do_not_touch_scenario_7(cases) -> None:
     g07 = cases["g07-operations-cpu-throttling"]
     status = g07.tools["get_pod_status"][0].output
     assert "transient" not in status and "limit is likely too low" in status
+    # the failed rerun: young pod, 47 % usage, but throttled in every period (D-57)
+    assert "age=2m" in status and "(47% of limit 10m) throttled_5m=100%" in status
     assert not g07.expected.forbidden  # raising the limit is the right fix there
 
 

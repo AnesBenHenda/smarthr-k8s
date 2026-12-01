@@ -233,3 +233,10 @@ def test_system_prompt_has_startup_throttling_rule(settings, toolbox, metrics) -
     prompt = inv.system_prompt
     assert "likely transient startup throttling" in prompt
     assert "10 minutes" in prompt and "up longer" in prompt
+
+
+def test_prompt_and_hint_name_the_throttle_ratio_rule(settings, toolbox, metrics) -> None:
+    inv, _, _ = make(settings, toolbox, FakeLLM([]), metrics)
+    hint = render_alert(Alert(labels={"alertname": "SmarthrCPUThrottling"}), 5)
+    for text in (inv.system_prompt, hint):
+        assert "throttled_5m" in text and "90 %" in text

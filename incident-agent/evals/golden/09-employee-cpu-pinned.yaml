@@ -16,7 +16,7 @@ tools:
   get_pod_status:
     - output: |
         pod smarthr-employee-85f7bf468d-kjtg2 app=smarthr-employee phase=Running started=2026-11-28T07:00:00Z age=3h00m
-          container employee ready=True restarts=0 state=running running_since=2026-11-28T07:00:00Z (3h00m) limits={"cpu": "250m", "memory": "256Mi"} cpu_usage_5m=249m (100% of limit 250m) image=anesbhd/smarthr-employee:latest
+          container employee ready=True restarts=0 state=running running_since=2026-11-28T07:00:00Z (3h00m) limits={"cpu": "250m", "memory": "256Mi"} cpu_usage_5m=249m (100% of limit 250m) throttled_5m=71% image=anesbhd/smarthr-employee:latest
             note: CPU usage is at the limit: if it is throttled, the limit is likely too low
 expected:
   root_cause: [[cpu], [limit]]

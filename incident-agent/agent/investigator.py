@@ -128,8 +128,9 @@ THROTTLING_HINT = (
     "and note. If the container started less than 10 minutes ago, or its CPU usage is far "
     'below the limit while throttled, the report must say "likely transient startup '
     'throttling", use confidence medium at most, and must not recommend raising the CPU '
-    "limit unless pods that have been up longer are throttled too. If CPU usage is at the "
-    "limit (any age), a CPU limit too low for the app is the likely cause."
+    "limit unless pods that have been up longer are throttled too. Exception, at any pod "
+    "age: if CPU usage is at the limit, or throttled_5m is 90 % or more, a CPU limit too "
+    "low for the app is the likely cause (average usage can hide a throttled burst)."
 )
 
 

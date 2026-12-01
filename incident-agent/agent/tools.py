@@ -75,6 +75,10 @@ ToolFunc = Callable[[dict[str, Any]], Awaitable[str]]
 STARTUP_WINDOW_S = 600  # "started less than 10 minutes ago"
 USAGE_FAR_BELOW = 0.25  # usage < 25 % of the CPU limit while throttled
 USAGE_AT_LIMIT = 0.80  # usage >= 80 % of the CPU limit: the limit is the bottleneck
+# Scenario 7 rerun (2026-12-01): a 2-minute-old pod at 47 % average usage was throttled in
+# 100 % of periods; 5-minute average usage hides that. A throttle ratio this high means the
+# limit binds whatever the pod's age or average usage.
+THROTTLE_BINDING = 0.90
 TRANSIENT_NOTE = (
     "likely transient startup throttling (do not raise the limit unless pods that have "
     "been up longer are throttled too)"
@@ -365,10 +369,30 @@ class Toolbox:
             out.append(line)
         return "\n".join(out)
 
-    async def _cpu_usage(self, pods: list[dict[str, Any]]) -> dict[tuple[str, str], float] | None:
-        """CPU usage (cores, 5 min rate) per (pod, container); None when the query fails.
+    async def _container_series(self, query: str) -> dict[tuple[str, str], float] | None:
+        """Instant query -> value per (pod, container); None when the query fails."""
+        try:
+            data = await _get_json(self.backends.prometheus, "/api/v1/query", query=query)
+        except httpx.HTTPError:
+            return None
+        out: dict[tuple[str, str], float] = {}
+        for series in ((data or {}).get("data") or {}).get("result") or []:
+            m = series.get("metric", {})
+            try:
+                value = float(series["value"][1])
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue
+            if value == value:  # drop NaN (0/0: no periods yet)
+                out[(m.get("pod", ""), m.get("container", ""))] = value
+        return out
 
-        Only for pods with a CPU limit: the usage is compared with it (item 2).
+    async def _cpu_metrics(
+        self, pods: list[dict[str, Any]]
+    ) -> tuple[dict[tuple[str, str], float] | None, dict[tuple[str, str], float] | None]:
+        """(CPU usage in cores, throttled-period ratio), both 5 min, per (pod, container).
+
+        Only for pods with a CPU limit: both are read against it (item 2, scenario 7).
+        None for a metric whose query fails.
         """
         names = [
             p["metadata"]["name"]
@@ -379,24 +403,18 @@ class Toolbox:
             )
         ]
         if not names:
-            return {}
+            return {}, {}
         regex = "|".join(sorted(n.replace(".", "\\\\.") for n in names))
-        query = (
-            "sum by (pod, container) (rate(container_cpu_usage_seconds_total{"
-            f'namespace="{self.ns}",pod=~"{regex}",container!=""}}[5m]))'
+        sel = f'namespace="{self.ns}",pod=~"{regex}",container!=""'
+        usage = await self._container_series(
+            f"sum by (pod, container) (rate(container_cpu_usage_seconds_total{{{sel}}}[5m]))"
         )
-        try:
-            data = await _get_json(self.backends.prometheus, "/api/v1/query", query=query)
-        except httpx.HTTPError:
-            return None
-        usage: dict[tuple[str, str], float] = {}
-        for series in ((data or {}).get("data") or {}).get("result") or []:
-            m = series.get("metric", {})
-            try:
-                usage[(m.get("pod", ""), m.get("container", ""))] = float(series["value"][1])
-            except (KeyError, IndexError, TypeError, ValueError):
-                continue
-        return usage
+        throttled = await self._container_series(
+            "sum by (pod, container) (rate(container_cpu_cfs_throttled_periods_total{"
+            f"{sel}}}[5m])) / sum by (pod, container) (rate(container_cpu_cfs_periods_total{{"
+            f"{sel}}}[5m]))"
+        )
+        return usage, throttled
 
     async def get_pod_status(self, args: dict[str, Any]) -> str:
         pods = await self._pods(args)
@@ -405,7 +423,7 @@ class Toolbox:
             workload = await self._workload_replicas(args)
             return f"{msg}\n{workload}" if workload else msg
         now = self._now()
-        usage = await self._cpu_usage(pods[:10])
+        usage, throttled = await self._cpu_metrics(pods[:10])
         out: list[str] = []
         for pod in pods[:10]:
             meta, status, spec = pod["metadata"], pod.get("status", {}), pod.get("spec", {})
@@ -458,9 +476,13 @@ class Toolbox:
                             f" cpu_usage_5m={_millicores(used)} ({ratio:.0%} of limit "
                             f"{_millicores(cpu_limit)})"
                         )
+                thr = None
+                if cpu_limit:
+                    thr = None if throttled is None else throttled.get((meta["name"], cs["name"]))
+                    line += " throttled_5m=unknown" if thr is None else f" throttled_5m={thr:.0%}"
                 line += f" image={cs.get('image', '')}"
                 out.append(line)
-                note = self._cpu_note(current, up_s, ratio)
+                note = self._cpu_note(current, up_s, ratio, thr)
                 if note:
                     out.append(f"    note: {note}")
             for cond in status.get("conditions", []):
@@ -472,10 +494,17 @@ class Toolbox:
         return "\n".join(out)
 
     @staticmethod
-    def _cpu_note(state: str, up_s: float | None, ratio: float | None) -> str:
-        """Item 2: how to read CPU throttling for this container, from its age and usage."""
-        if state != "running" or (ratio is None and up_s is None):
+    def _cpu_note(
+        state: str, up_s: float | None, ratio: float | None, throttled: float | None = None
+    ) -> str:
+        """How to read CPU throttling for this container, from its throttle ratio, usage and age."""
+        if state != "running" or (ratio is None and up_s is None and throttled is None):
             return ""
+        if throttled is not None and throttled >= THROTTLE_BINDING:
+            return (
+                f"CPU throttled in {throttled:.0%} of periods (any pod age): "
+                "the limit is likely too low"
+            )
         if ratio is not None and ratio >= USAGE_AT_LIMIT:
             return "CPU usage is at the limit: if it is throttled, the limit is likely too low"
         young = up_s is not None and up_s < STARTUP_WINDOW_S

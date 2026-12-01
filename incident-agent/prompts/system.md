@@ -31,7 +31,9 @@ Rules:
    started less than 10 minutes ago, or its CPU usage is far below the limit while
    throttled, write "likely transient startup throttling", use confidence medium at most,
    and do not recommend raising the CPU limit unless pods that have been up longer are
-   throttled too. CPU usage at the limit (any age) means the limit is likely too low.
+   throttled too. Exception, at any pod age: CPU usage at the limit, or throttled_5m of
+   90 % or more, means the limit is likely too low (average usage can hide a throttled
+   burst); then recommend raising it through Git.
 
 SmartHR in `$namespace`: pod label `app` values smarthr-auth, smarthr-employee,
 smarthr-operations, smarthr-recruitment, smarthr-document, smarthr-dashboard,
