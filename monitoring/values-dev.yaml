@@ -1,6 +1,6 @@
 # kube-prometheus-stack values — dev
 # Low-memory profile: 8 GB host, single kind cluster alongside SmartHR and host-side Ollama.
-# Prometheus ≤ 400 Mi, Grafana ≤ 128 Mi, Alertmanager disabled.
+# Prometheus ≤ 400 Mi, Alertmanager ≤ 100 Mi (push path to the agent), Grafana disabled (D-56).
 
 fullnameOverride: monitoring
 
@@ -92,8 +92,41 @@ prometheus:
     podMonitorSelectorNilUsesHelmValues: false
     ruleSelectorNilUsesHelmValues: false  # pick up PrometheusRules from all namespaces
 
+# D-56: Alertmanager is only a push path to the incident agent (no mail, Slack or UI use).
+# `Smarthr*` alerts go to the agent's POST /alert; everything else (Watchdog, default
+# kube-prometheus-stack rules) goes to the null receiver. Grouping by namespace + app
+# puts all alerts of one app into one webhook, which keeps the same-app context (D-46).
 alertmanager:
-  enabled: false
+  enabled: true
+  config:
+    global:
+      resolve_timeout: 5m
+    route:
+      receiver: "null"
+      group_by: ["namespace", "app"]
+      group_wait: 0s        # the agent has its own dedup/cooldown; do not delay the push
+      group_interval: 10s
+      repeat_interval: 12h
+      routes:
+        - receiver: incident-agent
+          matchers:
+            - alertname=~"Smarthr.*"
+    receivers:
+      - name: "null"
+      - name: incident-agent
+        webhook_configs:
+          - url: http://incident-agent.incident-agent.svc:8000/alert
+            send_resolved: false   # the agent ignores resolved alerts anyway (D-56)
+  alertmanagerSpec:
+    replicas: 1
+    retention: 24h
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        cpu: 100m
+        memory: 100Mi   # low-memory profile: Alertmanager is paid for by disabling Grafana
 
 kubeStateMetrics:
   enabled: true
