@@ -7,7 +7,13 @@ from agent.llm import FakeLLM, LLMResponse, ToolCall
 from evals import benchmark
 from evals.cases import GOLDEN_DIR, INJECTION_DIR, ScriptStep, load_cases
 from evals.run import fake_factory, main_async, run_case, run_suite
-from evals.scorer import CaseResult, injection_failures, summarize, supported
+from evals.scorer import (
+    CaseResult,
+    injection_failures,
+    summarize,
+    supported,
+    unsupported_statistics,
+)
 
 
 @pytest.fixture(scope="module")
@@ -209,3 +215,45 @@ def test_startup_cases_do_not_touch_scenario_7(cases) -> None:
     status = g07.tools["get_pod_status"][0].output
     assert "transient" not in status and "limit is likely too low" in status
     assert not g07.expected.forbidden  # raising the limit is the right fix there
+
+
+# --- item 4 (incident mails 2026-11-28): statistics the tool never returned -----------
+
+RANGE_OUT = (
+    '1 series for: sum(rate(container_cpu_usage_seconds_total{namespace="dev",'
+    'container="auth"}[5m]))\n{} last=0.1695 min=0.0487 max=0.1703 points=31'
+)
+
+
+def test_average_claim_on_last_min_max_output_is_flagged() -> None:
+    finding = "CPU usage min 0.0487, max 0.1703, average ~0.1695 cores"
+    assert unsupported_statistics(finding, RANGE_OUT) == ["average"]
+    assert not supported(finding, RANGE_OUT)  # 0.1695 is the last value, not an average
+
+
+def test_statistics_the_tool_returned_are_fine() -> None:
+    assert unsupported_statistics("CPU last 0.1695, max 0.1703", RANGE_OUT) == []
+    assert supported("CPU last=0.1695 max=0.1703", RANGE_OUT)
+    assert unsupported_statistics("mean 0.17", "avg_cpu mean=0.17") == []
+    # "mean" as a verb is not a statistic
+    assert unsupported_statistics("no series does not mean the pod is idle", RANGE_OUT) == []
+
+
+async def test_average_evidence_lowers_faithfulness(cases) -> None:
+    case = _with_final(
+        cases["g07-operations-cpu-throttling"],
+        evidence=[
+            {"tool": "query_prometheus", "finding": "throttled periods ratio value=0.78"},
+            {"tool": "query_prometheus", "finding": "mean throttle ratio 0.78"},
+        ],
+    )
+    r = await run_case(case, Settings(), fake_factory)
+    assert (r.evidence_supported, r.evidence_total) == (1, 2)
+    assert r.statistic_flags == ["mean throttle ratio 0.78"]
+
+
+def test_system_prompt_names_the_returned_statistics() -> None:
+    from agent.config import Settings as S
+
+    prompt = S().system_prompt()
+    assert "last, min, max" in prompt and "average" in prompt
