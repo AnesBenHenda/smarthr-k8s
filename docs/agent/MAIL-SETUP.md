@@ -97,7 +97,7 @@ OpenRouter key included, when a listed key is missing in Vault.
 - A mail failure never fails or delays an investigation. Sending runs in a worker thread
   with 3 attempts (backoff 2 s, 4 s), then the mail is dropped and `agent_mail_failed_total`
   goes up. Logs show only the exception class.
-- Caps: 20 mails per UTC day, and at most 1 per (alertname, app) per 10 minutes.
+- Caps: 20 mails per UTC day, and one mail per app per 10 minutes: a later same- or lower-tier alert of that app is logged and skipped (report file kept), a higher-tier one gets its own mail (D-52). Skips count as `agent_mail_skipped_total{reason="group"}`.
   Skipped mails are counted in `agent_mail_skipped_total{reason="window|daily_cap|queue_full"}`.
   Delivered mails are counted in `agent_mail_sent_total`.
 - Security:

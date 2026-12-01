@@ -120,7 +120,9 @@ class OutputConfig(BaseModel):
     # when one is missing the sink stays off and only the key names are logged.
     email: bool = False
     email_daily_cap: int = 20
-    email_window_s: float = 600.0  # at most one mail per (alertname, app) per window
+    email_window_s: float = (
+        600.0  # one mail per app per window; a higher-tier alert still mails (D-52)
+    )
 
 
 class ServerConfig(BaseModel):

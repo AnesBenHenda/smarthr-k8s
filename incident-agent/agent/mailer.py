@@ -174,22 +174,44 @@ class EmailSink:
         self._sleep = sleep
         self._day = ""
         self._sent_today = 0
-        self._last: dict[tuple[str, str], float] = {}
+        # (namespace, app) -> (time of the last mail, its alert tier, its alertname)
+        self._last: dict[tuple[str, str], tuple[float, int, str]] = {}
         self._queue: queue.Queue[EmailMessage] = queue.Queue(maxsize=50)
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
 
     def emit(self, report: Report) -> None:
-        """Caps, then enqueue. Never raises into the investigation, never waits on SMTP."""
-        key = (report.alert.alertname, report.alert.app or report.alert.pod)
+        """Caps, then enqueue. Never raises into the investigation, never waits on SMTP.
+
+        Item 3 (mails 2026-11-28): one mail per incident group, i.e. per app within the
+        window. A later alert of the same or a lower tier (D-46) for that app is folded
+        into the earlier mail: its report file is still written by FileSink, only the
+        mail is skipped and logged. A higher-tier alert later gets its own mail.
+        """
+        a = report.alert
+        group = (a.namespace, a.app or a.pod)
         with self._lock:
             day = self._today()
             if day != self._day:
                 self._day, self._sent_today = day, 0
             now = self._clock()
-            last = self._last.get(key)
-            if last is not None and now - last < self.window_s:
-                self.metrics.skipped.labels("window").inc()
+            last = self._last.get(group)
+            if last is not None and now - last[0] < self.window_s and a.priority <= last[1]:
+                if a.alertname == last[2]:
+                    self.metrics.skipped.labels("window").inc()
+                    return
+                self.metrics.skipped.labels("group").inc()
+                log.info(
+                    "mail skipped for %s %s: same incident group as the %s mail sent %.0f s "
+                    "ago (tier %d <= %d); report file kept (incident %s)",
+                    a.alertname,
+                    redact(clean_header(a.app or a.pod)),
+                    last[2],
+                    now - last[0],
+                    a.priority,
+                    last[1],
+                    report.incident_id,
+                )
                 return
             if self._sent_today >= self.daily_cap:
                 self.metrics.skipped.labels("daily_cap").inc()
@@ -199,7 +221,7 @@ class EmailSink:
             except queue.Full:
                 self.metrics.skipped.labels("queue_full").inc()
                 return
-            self._last[key] = now
+            self._last[group] = (now, a.priority, a.alertname)
             self._sent_today += 1
             self._ensure_worker()
 

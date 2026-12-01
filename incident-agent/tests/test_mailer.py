@@ -271,3 +271,84 @@ def test_mailer_never_talks_to_the_cluster() -> None:
     }
     assert not modules & {"httpx", "agent.readonly", "kubernetes", "requests", "urllib.request"}
     assert "smtplib" in modules
+
+
+# --- item 3 (incident mails 2026-11-28): one mail per incident group ------------------
+
+
+def test_lower_tier_alert_of_same_app_is_not_mailed(caplog: pytest.LogCaptureFixture) -> None:
+    clock = Clock()
+    sender = FakeSender()
+    s, reg = sink(sender, clock=clock)
+    s.emit(report("SmarthrPodNotReady", app="smarthr-auth"))  # tier 3
+    clock.t = 120
+    with caplog.at_level(logging.INFO, logger="agent.mailer"):
+        s.emit(report("SmarthrCPUThrottling", app="smarthr-auth"))  # tier 1, same window
+    assert s.flush()
+    assert [m["Subject"].split()[2] for m in sender.sent] == ["SmarthrPodNotReady"]
+    assert value(reg, "agent_mail_skipped_total", {"reason": "group"}) == 1
+    assert "SmarthrCPUThrottling" in caplog.text and "SmarthrPodNotReady" in caplog.text
+    assert "report file kept" in caplog.text
+
+
+def test_same_tier_other_alert_of_same_app_is_not_mailed() -> None:
+    clock = Clock()
+    sender = FakeSender()
+    s, reg = sink(sender, clock=clock)
+    s.emit(report("SmarthrHighErrorRate", app="smarthr-operations"))
+    clock.t = 60
+    s.emit(report("SmarthrCPUThrottling", app="smarthr-operations"))
+    assert s.flush()
+    assert len(sender.sent) == 1
+    assert value(reg, "agent_mail_skipped_total", {"reason": "group"}) == 1
+
+
+def test_higher_tier_alert_later_gets_its_own_mail() -> None:
+    clock = Clock()
+    sender = FakeSender()
+    s, reg = sink(sender, clock=clock)
+    s.emit(report("SmarthrHighLatency", app="smarthr-auth"))  # tier 1 first
+    clock.t = 200
+    s.emit(report("SmarthrPodNotReady", app="smarthr-auth"))  # tier 3 later (D-46)
+    clock.t = 300
+    s.emit(report("SmarthrCPUThrottling", app="smarthr-auth"))  # tier 1 again: folded
+    assert s.flush()
+    assert [m["Subject"].split()[2] for m in sender.sent] == [
+        "SmarthrHighLatency",
+        "SmarthrPodNotReady",
+    ]
+    assert value(reg, "agent_mail_sent_total") == 2
+    assert value(reg, "agent_mail_skipped_total", {"reason": "group"}) == 1
+
+
+def test_group_window_expires_and_other_apps_are_independent() -> None:
+    clock = Clock()
+    sender = FakeSender()
+    s, _ = sink(sender, clock=clock)
+    s.emit(report("SmarthrPodNotReady", app="smarthr-auth"))
+    s.emit(report("SmarthrCPUThrottling", app="smarthr-employee"))  # other app
+    clock.t = 601
+    s.emit(report("SmarthrCPUThrottling", app="smarthr-auth"))  # window passed
+    assert s.flush()
+    assert len(sender.sent) == 3
+
+
+def test_group_skip_keeps_daily_counter_and_report_file(tmp_path) -> None:
+    from agent.sinks import FileSink
+
+    sender = FakeSender()
+    s, reg = sink(sender, daily_cap=2)
+    files = FileSink(tmp_path)
+    for r in [
+        report("SmarthrPodNotReady", app="smarthr-auth"),
+        report("SmarthrCPUThrottling", app="smarthr-auth"),  # folded: no mail, no count
+        report("SmarthrPodOOMKilled", app="smarthr-employee"),
+        report("SmarthrPodOOMKilled", app="smarthr-redis"),  # over the daily cap
+    ]:
+        files.emit(r)
+        s.emit(r)
+    assert s.flush()
+    assert len(sender.sent) == 2
+    assert value(reg, "agent_mail_skipped_total", {"reason": "group"}) == 1
+    assert value(reg, "agent_mail_skipped_total", {"reason": "daily_cap"}) == 1
+    assert len(list(tmp_path.glob("*.md"))) == 4  # every report file is written
