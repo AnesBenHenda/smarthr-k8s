@@ -2,7 +2,7 @@ image:
   # Pushed to Docker Hub so the cluster pulls it instead of relying on `kind load`.
   repository: docker.io/anesbhd/incident-agent
   # Short SHA of the commit that holds the agent source; built with `make image`.
-  tag: "580defa"
+  tag: "1718e84"
 
 # OpenRouter key from Vault secret/smarthr/agent (D-25, D-38).
 externalSecret:
