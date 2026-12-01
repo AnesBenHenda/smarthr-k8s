@@ -398,12 +398,12 @@ kubectl set env deployment/smarthr-auth -n dev JWT_SECRET-
 ```
 
 Expected effect: auth signs tokens with a key the other services do not accept,
-so authenticated calls to employee, operations and the rest return 401. The alert
-needs traffic: the 401 ratio must exceed 20 % of requests for 5 m (plus `for: 1m`).
+so authenticated calls to employee, operations and the rest return 422. The alert
+needs traffic: the 422 ratio must exceed 20 % of requests for 5 m (plus `for: 1m`).
 Tokens issued before the fault stay valid with the old secret, so the traffic must log in again
 after the injection: `RELOGIN=1 incident-agent/scripts/traffic.sh <seconds> <rps>`.
 
-Evidence: `sum by (service, status) (rate(nginx_ingress_controller_requests{namespace="dev", status=~"401|403"}[5m]))`;
+Evidence: `sum by (service, status) (rate(nginx_ingress_controller_requests{namespace="dev", status=~"401|403|422"}[5m]))`;
 `{namespace="dev"} | json | levelname=~"WARNING|ERROR"` (JWT signature or decode
 errors in the verifying services).
 

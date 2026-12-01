@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Light API traffic through the dev ingress, for chaos scenarios that need requests:
-#   2 (wrong JWT secret -> 401 ratio) and 7 (CPU throttling under load).
+#   2 (wrong JWT secret -> 422 ratio) and 7 (CPU throttling under load).
 #
 # Credentials come from your environment only; they are never stored or printed:
 #   export SMARTHR_EMAIL=... SMARTHR_PASSWORD=...
