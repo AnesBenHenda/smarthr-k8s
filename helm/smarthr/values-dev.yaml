@@ -3,6 +3,10 @@ global:
   namespace: dev
   env: dev
   domain: dev.smarthr.example.com
+# Pinned instead of :latest. 4fcdfc5... is the Docker Hub tag whose digest
+# (sha256:a4e12ba3...) is the :latest auth ran on 2026-12-01, so the image is unchanged.
+imageTags:
+  auth: "4fcdfc5ccb7f4dcb0bb96a69aacb8ec1d28f309f"
 config:
   corsOrigins: "http://dev.smarthr.example.com:8081,http://dev.smarthr.example.com,http://localhost:8081,http://localhost:3000"
 # metrics: false = no ServiceMonitor. Only dashboard serves /metrics today; the
