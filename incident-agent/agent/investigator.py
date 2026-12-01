@@ -29,6 +29,9 @@ log = logging.getLogger(__name__)
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 _FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
 _CONFIDENCE = {"high", "medium", "low"}
+_REPORT_KEYS = {"summary", "probable_cause", "evidence"}
+# Item 1 (mails 2026-11-28): one short nudge when the final answer is not a report.
+RETRY_NUDGE = "Return only the report JSON, nothing else."
 
 
 def extract_json(content: str) -> dict[str, Any] | None:
@@ -47,13 +50,18 @@ def extract_json(content: str) -> dict[str, Any] | None:
     return None
 
 
+def is_report(data: dict[str, Any] | None) -> bool:
+    """A parseable JSON object with at least one report field (not a stray tool call)."""
+    return isinstance(data, dict) and bool(_REPORT_KEYS & data.keys())
+
+
 def report_from_answer(
     alert: Alert, content: str, called_tools: set[str], search_output: str = ""
 ) -> tuple[dict[str, Any], str]:
     """Build report fields from the model's final answer. Evidence that cites a tool the
     agent never called is dropped (G2), and no evidence means insufficient evidence."""
     data = extract_json(content)
-    if data is None:
+    if data is None or not is_report(data):
         return (
             _insufficient(alert, "The model did not return a parseable report."),
             "unparseable final answer",
@@ -190,14 +198,19 @@ class Investigator:
             {"role": "user", "content": render_alert(alert, limits.max_tool_calls)},
         ]
         note = ""
-        try:
-            state = await asyncio.wait_for(
-                graph.ainvoke(
-                    initial_state(messages),
-                    config={"recursion_limit": recursion_limit(limits.max_tool_calls)},
-                ),
-                timeout=limits.run_timeout_s,
+        retry_note: list[str] = []
+
+        async def run() -> Any:
+            state = await graph.ainvoke(
+                initial_state(messages),
+                config={"recursion_limit": recursion_limit(limits.max_tool_calls)},
             )
+            if not is_report(extract_json(state.get("final") or "")):
+                state["final"] = await self._retry_final(state, tracer, retry_note)
+            return state
+
+        try:
+            state = await asyncio.wait_for(run(), timeout=limits.run_timeout_s)
             called = {e["tool"] for e in tracer.tool_events() if e.get("ok")}
             search_output = "\n".join(
                 m["content"]
@@ -207,6 +220,7 @@ class Investigator:
             fields, note = report_from_answer(
                 alert, state.get("final") or "", called, search_output
             )
+            note = "; ".join(n for n in [*retry_note, note] if n)
         except TimeoutError:
             fields = _insufficient(
                 alert, f"Investigation stopped after the {limits.run_timeout_s:.0f}s limit."
@@ -240,6 +254,27 @@ class Investigator:
             except Exception:  # a broken sink must not lose the other sinks' output
                 log.exception("sink %s failed", type(sink).__name__)
         return report
+
+    async def _retry_final(self, state: Any, tracer: Tracer, notes: list[str]) -> str:
+        """Item 1: ask once more for the bare JSON. The request goes through the same
+        (budgeted) LLM, so it counts against the daily cap; a reached cap or a failed
+        request means no retry and the fallback report."""
+        messages = [*state["messages"], {"role": "user", "content": RETRY_NUDGE}]
+        try:
+            resp = await self.llm.chat(messages, [])
+        except LLMBudgetExceededError as exc:
+            notes.append(f"unparseable answer, no retry: {exc}")
+            tracer.event("llm", outcome="retry_skipped", error=str(exc))
+            return state.get("final") or ""
+        except LLMError as exc:
+            self.metrics.llm_requests.labels(self.llm.provider, "error").inc()
+            notes.append("unparseable answer, retry failed")
+            tracer.event("llm", outcome="error", error=str(exc), retry=True)
+            return state.get("final") or ""
+        self.metrics.llm_requests.labels(self.llm.provider, "ok").inc()
+        tracer.event("llm", outcome="ok", retry=True, completion_tokens=resp.completion_tokens)
+        notes.append("unparseable answer, retried once")
+        return resp.content
 
     @staticmethod
     def _partial_evidence(tracer: Tracer) -> list[Evidence]:

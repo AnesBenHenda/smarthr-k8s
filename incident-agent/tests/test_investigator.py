@@ -1,7 +1,7 @@
 import json
 
 from agent.config import LimitsConfig, Settings
-from agent.investigator import Investigator, extract_json
+from agent.investigator import RETRY_NUDGE, Investigator, extract_json, is_report
 from agent.llm import BudgetedLLM, FakeLLM, LLMResponse
 from agent.metrics import AgentMetrics
 from agent.models import Alert
@@ -159,3 +159,52 @@ def test_extract_json_variants() -> None:
     assert extract_json('<think>hmm {"a": 0}</think>{"a": 1}') == {"a": 1}
     assert extract_json('Here:\n```json\n{"a": 2}\n```') == {"a": 2}
     assert extract_json("no json") is None
+
+
+# --- item 1 (incident mails 2026-11-28): one nudge retry for an unparseable answer ----
+
+
+async def test_unparseable_then_valid_retries_once(settings, toolbox, metrics, oom_alert) -> None:
+    llm = BudgetedLLM(
+        FakeLLM(
+            [
+                call("get_pod_status", app="smarthr-employee"),
+                LLMResponse("The pod was OOMKilled, I am fairly sure."),
+                final([{"tool": "get_pod_status", "finding": "OOMKilled"}]),
+            ]
+        ),
+        daily_cap=45,
+    )
+    inv, _, _ = make(settings, toolbox, llm, metrics)
+    report = await inv.investigate(oom_alert)
+    assert report.status == "complete" and report.evidence
+    assert llm.used == 3  # the retry is one more request against the daily cap
+    nudge = llm.inner.seen[-1][-1]  # type: ignore[attr-defined]
+    assert nudge["role"] == "user" and nudge["content"] == RETRY_NUDGE
+    assert "retried" in report.note
+
+
+async def test_both_answers_unparseable_gives_fallback(
+    settings, toolbox, metrics, oom_alert
+) -> None:
+    llm = BudgetedLLM(FakeLLM([LLMResponse("DNS?"), LLMResponse("still not JSON")]), 45)
+    inv, _, _ = make(settings, toolbox, llm, metrics)
+    report = await inv.investigate(oom_alert)
+    assert report.status == "insufficient_evidence"
+    assert "did not return a parseable report" in report.summary
+    assert llm.used == 2  # exactly one retry
+
+
+async def test_no_retry_when_cap_reached(settings, toolbox, metrics, oom_alert) -> None:
+    inner = FakeLLM([LLMResponse("DNS?"), final([{"tool": "get_pod_status", "finding": "x"}])])
+    llm = BudgetedLLM(inner, daily_cap=1)
+    inv, _, _ = make(settings, toolbox, llm, metrics)
+    report = await inv.investigate(oom_alert)
+    assert len(inner.seen) == 1 and llm.used == 1  # the cap blocked the retry
+    assert "did not return a parseable report" in report.summary
+    assert "cap" in report.note
+
+
+def test_json_without_report_fields_is_not_valid() -> None:
+    assert not is_report(extract_json('{"tool": "get_pod_status"}'))
+    assert is_report(extract_json('{"summary": "s", "probable_cause": "c"}'))
