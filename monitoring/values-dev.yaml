@@ -4,7 +4,12 @@
 
 fullnameOverride: monitoring
 
+# D-56: Grafana is switched off to free ~250 Mi for Alertmanager (8 GB laptop). Everything
+# below stays in Git (ingress, datasources, sidecar, ../monitoring/dev/dashboards): set
+# `enabled: true` again when the machine has the RAM. Its 2Gi PVC is pruned while off;
+# nothing in it is needed, dashboards and datasources are provisioned from Git.
 grafana:
+  enabled: false
   ingress:
     enabled: true
     ingressClassName: nginx
