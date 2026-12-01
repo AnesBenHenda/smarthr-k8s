@@ -33,3 +33,7 @@ config:
     max_tool_calls: 5
     dedup_by: app
     global_cooldown_s: 300
+
+# D-56: Alertmanager pushes Smarthr* alerts to POST /alert.
+networkPolicy:
+  alertmanagerWebhook: true

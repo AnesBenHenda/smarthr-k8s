@@ -38,6 +38,9 @@ networkPolicy:
   ollama:
     cidr: 172.19.0.1/32
     port: 11434
+  # Alertmanager webhook (POST /alert, D-56): allow ingress from the Alertmanager pod in
+  # `monitoring`. Off by default; values-dev turns it on together with Alertmanager.
+  alertmanagerWebhook: false
 
 # Only needed for llm.provider openrouter (D-25). Ollama and "none" need no secret.
 externalSecret:
