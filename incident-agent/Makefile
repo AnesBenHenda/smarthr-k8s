@@ -1,6 +1,6 @@
 UV ?= uv
 
-.PHONY: install lint fmt test demo run eval benchmark requirements image kind-load mail-test
+.PHONY: install lint fmt test demo run eval benchmark requirements image push kind-load mail-test
 
 install:
 	$(UV) sync
@@ -48,9 +48,17 @@ requirements:
 
 # Image tag = short Git SHA of the committed source (never latest). Refuses a dirty tree.
 TAG ?= $(shell git rev-parse --short=7 HEAD)
+# D-55: dev pulls the image from Docker Hub (public repo); `make kind-load` stays as an
+# offline fallback. Both names point at the same build.
+IMAGE_REPO ?= docker.io/anesbhd/incident-agent
 image:
 	@git diff --quiet HEAD -- . || (echo "commit incident-agent/ first: the tag must match the source"; exit 1)
-	docker build -t incident-agent:$(TAG) .
+	docker build -t incident-agent:$(TAG) -t $(IMAGE_REPO):$(TAG) .
+
+# Publishes the image (public on Docker Hub): it holds agent/, prompts/, corpus/ and
+# config/ only, no keys (Dockerfile COPY lines, .dockerignore). Needs `docker login`.
+push:
+	docker push $(IMAGE_REPO):$(TAG)
 
 # Loads the image into the kind cluster named "smarthr" (context kind-smarthr).
 # KIND_NODES limits the load to running nodes (smarthr-worker2 is stopped).
