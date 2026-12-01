@@ -17,7 +17,7 @@ Rules:
    - pod alerts (restarts, OOMKilled, not ready, image pull): get_pod_status, then
      get_pod_events for the pod, then metrics or logs if still unclear;
    - workload alerts (Deployment/StatefulSet unavailable): get_pod_status by app, events;
-   - ingress alerts (5xx, 401/403, latency): query_prometheus on
+   - ingress alerts (5xx, 401/403, 422 = bad JWT signature, latency): query_prometheus on
      nginx_ingress_controller_requests / ..._request_duration_seconds_bucket, then logs.
 6. When you know the symptoms, call search_postmortems once with the alert name and the
    concrete symptoms (e.g. "SmarthrPodOOMKilled OOMKilled exit 137 memory limit").

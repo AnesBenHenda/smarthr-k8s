@@ -3,7 +3,7 @@
 - origin: synthetic
 - date: 2026-10-30
 - services: smarthr-auth, smarthr-employee, smarthr-operations
-- alerts: SmarthrHighAuthFailureRate
+- alerts: SmarthrHighAuthFailureRate, SmarthrHighInvalidTokenRate
 
 ## Symptoms
 The 401/403 ratio at the ingress jumped above 80 % for smarthr-auth. Auth logs showed

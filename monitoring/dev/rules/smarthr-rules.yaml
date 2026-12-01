@@ -225,6 +225,33 @@ spec:
               are rejected with 401/403 over the last 5 minutes.
               Check JWT secret consistency across services and auth-service logs.
 
+        # Scenario 2 (2026-11-28): a token signed with the wrong JWT_SECRET is answered with
+        # 422 (Flask-JWT-Extended's default for a bad signature; the app sets no custom
+        # loader), not 401, so SmarthrHighAuthFailureRate never fired. Separate rule
+        # (user decision 2026-12-01) because 422 also means request validation errors.
+        - alert: SmarthrHighInvalidTokenRate
+          expr: |
+            sum by (service, namespace) (
+              rate(nginx_ingress_controller_requests{namespace="dev", status="422"}[5m])
+            )
+            /
+            sum by (service, namespace) (
+              rate(nginx_ingress_controller_requests{namespace="dev"}[5m])
+            ) > 0.2
+          for: 1m
+          labels:
+            severity: warning
+            namespace: dev
+            app: '{{ $labels.service }}'
+          annotations:
+            summary: 'High 422 rate on {{ $labels.service }}'
+            description: >-
+              {{ $value | humanizePercentage }} of requests to {{ $labels.service }}
+              are rejected with 422 over the last 5 minutes. Flask-JWT-Extended returns
+              422 for a token with a bad signature (JWT secret mismatch) or a malformed
+              token; it can also be request validation errors. Check JWT secret
+              consistency across services and the service logs.
+
         - alert: SmarthrHighLatency
           expr: |
             # TODO(verify): confirm histogram metric name and 2.0 s threshold.

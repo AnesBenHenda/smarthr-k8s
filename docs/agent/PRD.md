@@ -146,7 +146,7 @@ file (Phase 1) and later in Helm values/ConfigMap (Phase 4). Nothing is hardcode
 | # | Fault | Alert the agent receives | Expected diagnosis |
 |---|---|---|---|
 | 1 | employee memory limit too low | `SmarthrPodOOMKilled` / `SmarthrPodRestartingTooOften` | OOMKilled, raise limit |
-| 2 | auth wrong `JWT_SECRET` | `SmarthrHighAuthFailureRate` | 401 spike, secret mismatch |
+| 2 | auth wrong `JWT_SECRET` | `SmarthrHighInvalidTokenRate` (was `SmarthrHighAuthFailureRate`; the services answer 422, see D-54) | 422 spike, secret mismatch |
 | 3 | postgres StatefulSet scaled to 0 | `SmarthrStatefulSetUnavailable` (+ 5xx) | DB down, services fail to connect |
 | 4 | redis StatefulSet scaled to 0 | `SmarthrStatefulSetUnavailable` | cache connection errors |
 | 5 | bad image tag on recruitment | `SmarthrImagePullBackOff` | ImagePullBackOff from events |

@@ -150,6 +150,7 @@ agent should then fall back to `pod`.
 | `SmarthrStatefulSetUnavailable` | critical | smarthr.workloads | 1m | no | `statefulset` name | 0 ready replicas (postgres, redis) |
 | `SmarthrHighErrorRate` | warning | smarthr.ingress | 1m | no | ingress backend `service` | > 5 % 5xx at ingress-nginx (5 m) |
 | `SmarthrHighAuthFailureRate` | warning | smarthr.ingress | 1m | no | ingress backend `service` | > 20 % 401/403 at ingress-nginx (5 m) |
+| `SmarthrHighInvalidTokenRate` | warning | smarthr.ingress | 1m | no | ingress backend `service` | > 20 % 422 at ingress-nginx (5 m): bad JWT signature (Flask-JWT-Extended default) or validation errors |
 | `SmarthrHighLatency` | warning | smarthr.ingress | 1m | no | ingress backend `service` | p95 > 2 s at ingress-nginx (5 m) |
 
 The four sources of `app` all give the same name. In the dev release the pod label
@@ -374,9 +375,11 @@ At 10Mi the container may be killed before it logs anything, so Loki may be empt
 
 ### Scenario 2: Wrong JWT secret (auth)
 
-Expected alert: **`SmarthrHighAuthFailureRate`** (warning, `app=smarthr-auth` or
-the service receiving the rejected tokens). `SmarthrHighErrorRate` will normally
-**not** fire, because JWT failures return **401**, not 5xx.
+Expected alert: **`SmarthrHighInvalidTokenRate`** (warning, `app` = the service
+receiving the rejected tokens). Verified in the 2026-11-28 run: tokens signed with the
+wrong secret are answered with **422** (Flask-JWT-Extended's default for a bad
+signature), not 401, so `SmarthrHighAuthFailureRate` (401/403) does not fire, and
+neither does `SmarthrHighErrorRate` (5xx).
 
 The services read the env var `JWT_SECRET` (`backend/shared/app/config.py`). ESO
 provides it from the Vault key `JWT_SECRET_KEY` (verified: the Secret
