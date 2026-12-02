@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" font-family="DejaVu Sans, Helvetica, Arial, sans-serif"><rect width="1600" height="900" fill="#0d1526"/><text x="60" y="70" font-size="34" font-weight="700" fill="#fff">AI Incident Triage Agent for Kubernetes</text>
+<text x="60" y="104" font-size="18" fill="#9fb0d0" text-anchor="start" >Alert fires → Alertmanager pushes it → agent investigates with read-only tools → evidence-backed report. It never changes the cluster.</text>
+<rect x="50" y="150" width="380" height="560" rx="16" fill="#0f1a30" stroke="#2b3d66" stroke-width="1"/>
+<text x="75" y="185" font-size="16" font-weight="700" fill="#7aa2ff" letter-spacing="1">DATA SOURCES (READ-ONLY)</text>
+<rect x="75" y="200" width="330" height="70" rx="10" fill="#17264a" stroke="#e6522c"/>
+<text x="93" y="228" font-size="18" font-weight="700" fill="#fff">Prometheus</text>
+<text x="93" y="250" font-size="13" fill="#9fb0d0">Metrics, PromQL, alert rules</text>
+<rect x="75" y="284" width="330" height="70" rx="10" fill="#17264a" stroke="#fb923c"/>
+<text x="93" y="312" font-size="18" font-weight="700" fill="#fff">Alertmanager</text>
+<text x="93" y="334" font-size="13" fill="#9fb0d0">Routes Smarthr* → agent (push)</text>
+<rect x="75" y="368" width="330" height="70" rx="10" fill="#17264a" stroke="#f5a623"/>
+<text x="93" y="396" font-size="18" font-weight="700" fill="#fff">Loki</text>
+<text x="93" y="418" font-size="13" fill="#9fb0d0">Logs via LogQL (Fluent Bit)</text>
+<rect x="75" y="452" width="330" height="70" rx="10" fill="#17264a" stroke="#60c5d8"/>
+<text x="93" y="480" font-size="18" font-weight="700" fill="#fff">Jaeger</text>
+<text x="93" y="502" font-size="13" fill="#9fb0d0">Traces. No trace = unknown</text>
+<rect x="75" y="536" width="330" height="70" rx="10" fill="#17264a" stroke="#326ce5"/>
+<text x="93" y="564" font-size="18" font-weight="700" fill="#fff">Kubernetes API</text>
+<text x="93" y="586" font-size="13" fill="#9fb0d0">Pod status + events (get/list)</text>
+<rect x="75" y="620" width="330" height="70" rx="10" fill="#17264a" stroke="#a78bfa"/>
+<text x="93" y="648" font-size="18" font-weight="700" fill="#fff">Postmortem corpus</text>
+<text x="93" y="670" font-size="13" fill="#9fb0d0">BM25 search, 15 past incidents</text>
+<rect x="560" y="150" width="520" height="560" rx="16" fill="#0f1a30" stroke="#4ade80" stroke-width="2"/>
+<text x="585" y="185" font-size="16" font-weight="700" fill="#4ade80" letter-spacing="1">AGENT POD · FastAPI + LangGraph</text>
+<text x="585" y="205" font-size="13" fill="#9fb0d0" text-anchor="start" >non-root · read-only rootfs · 256Mi · NetworkPolicy</text>
+<rect x="600" y="225" width="440" height="64" rx="10" fill="#17264a" stroke="#2b3d66"/>
+<text x="820.0" y="245" font-size="17" font-weight="700" fill="#fff" text-anchor="middle">1 · Dispatcher intake</text>
+<text x="820.0" y="263" font-size="13" fill="#9fb0d0" text-anchor="middle">POST /alert (push) + poller 30 s (fallback)</text>
+<text x="820" y="281" font-size="12" fill="#6f84ad" text-anchor="middle" >dedup 10 min per app · priority · max 2 runs</text>
+<rect x="600" y="313" width="440" height="100" rx="10" fill="#17264a" stroke="#2b3d66"/>
+<text x="820.0" y="337" font-size="17" font-weight="700" fill="#fff" text-anchor="middle">2 · Investigator (LangGraph)</text>
+<text x="820.0" y="357" font-size="13" fill="#9fb0d0" text-anchor="middle">plan → call tool → reason → repeat</text>
+<text x="820" y="391" font-size="13" fill="#9fb0d0" text-anchor="middle" >budget: 5 tool calls (dev) · 120 s · output caps</text>
+<text x="820" y="407" font-size="11" fill="#6f84ad" text-anchor="middle" >query_prometheus · get_logs · get_trace · get_pod_* · search_postmortems</text>
+<rect x="600" y="437" width="440" height="56" rx="10" fill="#2a1f3d" stroke="#a78bfa"/>
+<text x="820.0" y="461" font-size="17" font-weight="700" fill="#fff" text-anchor="middle">3 · Redaction layer</text>
+<text x="820.0" y="481" font-size="13" fill="#c9b8f5" text-anchor="middle">emails · tokens · DB URLs · ids masked</text>
+<rect x="600" y="517" width="440" height="56" rx="10" fill="#17264a" stroke="#2b3d66"/>
+<text x="820.0" y="541" font-size="17" font-weight="700" fill="#fff" text-anchor="middle">4 · llm.py</text>
+<text x="820.0" y="561" font-size="13" fill="#9fb0d0" text-anchor="middle">provider = openrouter (dev) | ollama | fake (tests)</text>
+<rect x="600" y="597" width="440" height="56" rx="10" fill="#17264a" stroke="#2b3d66"/>
+<text x="820.0" y="621" font-size="17" font-weight="700" fill="#fff" text-anchor="middle">5 · Checks + report</text>
+<text x="820.0" y="641" font-size="13" fill="#9fb0d0" text-anchor="middle">cites only called tools · cause · confidence · fix</text>
+<text x="820" y="684" font-size="13" fill="#6f84ad" text-anchor="middle" >GET-only clients · a test fails on any write call</text>
+<path d="M820 289V313" stroke="#7aa2ff" stroke-width="2" fill="none"/>
+<polygon points="820,313 814,303 826,303" fill="#7aa2ff"/>
+<path d="M820 413V437" stroke="#7aa2ff" stroke-width="2" fill="none"/>
+<polygon points="820,437 814,427 826,427" fill="#7aa2ff"/>
+<path d="M820 493V517" stroke="#7aa2ff" stroke-width="2" fill="none"/>
+<polygon points="820,517 814,507 826,507" fill="#7aa2ff"/>
+<path d="M820 573V597" stroke="#7aa2ff" stroke-width="2" fill="none"/>
+<polygon points="820,597 814,587 826,587" fill="#7aa2ff"/>
+<path d="M405 235H600" stroke="#7aa2ff" stroke-width="2" fill="none"/>
+<polygon points="600,235 590,229 590,241" fill="#7aa2ff"/>
+<text x="470" y="226" font-size="11" fill="#6f84ad" text-anchor="start" >poll (fallback)</text>
+<path d="M405 319H540V272H600" stroke="#fb923c" stroke-width="2" fill="none"/>
+<polygon points="600,272 590,266 590,278" fill="#fb923c"/>
+<text x="470" y="312" font-size="11" fill="#fb923c" text-anchor="start" >POST /alert</text>
+<path d="M405 403H500M405 487H500M405 571H500M405 655H500" stroke="#7aa2ff" stroke-width="2" fill="none"/>
+<path d="M500 363V655" stroke="#7aa2ff" stroke-width="2" fill="none"/>
+<path d="M500 363H600" stroke="#7aa2ff" stroke-width="2" fill="none"/>
+<polygon points="600,363 590,357 590,369" fill="#7aa2ff"/>
+<circle cx="500" cy="363" r="4" fill="#7aa2ff"/>
+<path d="M240 270V284" stroke="#7aa2ff" stroke-width="2" fill="none"/>
+<polygon points="240,284 234,274 246,274" fill="#7aa2ff"/>
+<rect x="1200" y="150" width="350" height="250" rx="16" fill="#0f1a30" stroke="#2b3d66" stroke-width="1"/>
+<text x="1225" y="185" font-size="16" font-weight="700" fill="#7aa2ff" letter-spacing="1">FREE LLMs ONLY</text>
+<rect x="1225" y="200" width="300" height="70" rx="10" fill="#17264a" stroke="#7aa2ff"/>
+<text x="1243" y="228" font-size="18" font-weight="700" fill="#fff">OpenRouter :free</text>
+<text x="1243" y="250" font-size="13" fill="#9fb0d0">dev default · redacted text only</text>
+<rect x="1225" y="290" width="300" height="70" rx="10" fill="#17264a" stroke="#2b3d66" stroke-dasharray="6 5"/>
+<text x="1243" y="318" font-size="18" font-weight="700" fill="#c7d2ea">Ollama (host)</text>
+<text x="1243" y="340" font-size="13" fill="#9fb0d0">supported in llm.py · not used in cluster</text>
+<text x="1375" y="376" font-size="11" fill="#6f84ad" text-anchor="middle" >D-44: in-cluster Ollama ruled out (8 GB RAM)</text>
+<path d="M1040 545H1090V232H1200" stroke="#7aa2ff" stroke-width="2" fill="none"/>
+<polygon points="1200,232 1190,226 1190,238" fill="#7aa2ff"/>
+<text x="1098" y="440" font-size="12" fill="#7aa2ff" text-anchor="start" >redacted prompt</text>
+<path d="M1090 330H1200" stroke="#7aa2ff" stroke-width="2" fill="none" stroke-dasharray="6 5"/>
+<rect x="1200" y="440" width="350" height="270" rx="16" fill="#0f1a30" stroke="#4ade80" stroke-width="1"/>
+<text x="1225" y="475" font-size="16" font-weight="700" fill="#4ade80" letter-spacing="1">OUTPUT</text>
+<rect x="1225" y="480" width="300" height="56" rx="10" fill="#17264a" stroke="#2b3d66"/>
+<text x="1375.0" y="504" font-size="17" font-weight="700" fill="#fff" text-anchor="middle">Console + file sink</text>
+<text x="1375.0" y="524" font-size="13" fill="#9fb0d0" text-anchor="middle">/tmp/agent/reports (.json + .md)</text>
+<rect x="1225" y="548" width="300" height="56" rx="10" fill="#17264a" stroke="#2b3d66"/>
+<text x="1375.0" y="572" font-size="17" font-weight="700" fill="#fff" text-anchor="middle">Email, 1 per app incident</text>
+<text x="1375.0" y="592" font-size="13" fill="#9fb0d0" text-anchor="middle">Gmail SMTP · capped 20/day</text>
+<rect x="1225" y="616" width="300" height="56" rx="10" fill="#17264a" stroke="#2b3d66"/>
+<text x="1375.0" y="640" font-size="17" font-weight="700" fill="#fff" text-anchor="middle">JSONL run trace + metrics</text>
+<text x="1375.0" y="660" font-size="13" fill="#9fb0d0" text-anchor="middle">Prometheus counters</text>
+<path d="M1040 625H1140" stroke="#4ade80" stroke-width="2" fill="none"/>
+<path d="M1140 508V644" stroke="#4ade80" stroke-width="2" fill="none"/>
+<path d="M1140 508H1200M1140 576H1200M1140 644H1200" stroke="#4ade80" stroke-width="2" fill="none"/>
+<polygon points="1200,508 1190,502 1190,514" fill="#4ade80"/>
+<polygon points="1200,576 1190,570 1190,582" fill="#4ade80"/>
+<polygon points="1200,644 1190,638 1190,650" fill="#4ade80"/>
+<rect x="50" y="740" width="1500" height="110" rx="16" fill="#0f1a30" stroke="#2b3d66" stroke-width="1"/>
+<text x="75" y="775" font-size="16" font-weight="700" fill="#fbbf24" letter-spacing="1">GUARDRAILS</text>
+<text x="75" y="808" font-size="16" fill="#fff" text-anchor="start" >Read-only by design (get/list RBAC)</text>
+<text x="450" y="808" font-size="16" fill="#fff" text-anchor="start" >Redaction before every LLM call</text>
+<text x="820" y="808" font-size="16" fill="#fff" text-anchor="start" >Every claim backed by tool output</text>
+<text x="1185" y="808" font-size="16" fill="#fff" text-anchor="start" >Eval gate: accuracy ≥ 80% · faithfulness ≥ 90%</text>
+<text x="75" y="834" font-size="14" fill="#9fb0d0" text-anchor="start" >Stack: kind · ArgoCD GitOps · Prometheus · Alertmanager · Loki · Jaeger · LangGraph · Python    (Grafana off in dev to save RAM)</text></svg>
