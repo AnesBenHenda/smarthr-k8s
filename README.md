@@ -211,6 +211,57 @@ ArgoCD itself is currently reached via `kubectl port-forward` (see the note in [
 
 ---
 
+## Design rationale and the 8 GB RAM constraint
+
+The whole dev environment runs on one 8 GB laptop: a single-node kind cluster, SmartHR,
+the observability stack, the incident agent and, optionally, a host-side Ollama. That
+limit shaped almost every tool choice below. Per-decision detail is in
+`docs/agent/DECISIONS.md` (D-xx ids).
+
+### Memory budget (dev)
+
+| Part | Budget |
+|---|---|
+| Everything in the cluster | about 3.5 GB |
+| Observability stack | at most 1.2 GB |
+| Incident agent pod | 256Mi limit |
+| Prometheus | 400Mi limit, 2d retention, 30 s scrape |
+| Loki / Fluent Bit / Jaeger | 200Mi / 64Mi / 200Mi limits |
+
+Every component sets requests and limits. SmartHR services run at 1 replica in dev, with
+HPA and PDB disabled. The budget is a target; check real usage with `kubectl top pods -A`
+and `free -m` before starting a heavy step.
+
+### Why each tool
+
+| Tool | Why it was chosen | What it replaced or ruled out |
+|---|---|---|
+| kind, one node | Runs locally, no cloud cost, one node avoids scheduler and control-plane overhead | Multi-node cluster, managed Kubernetes |
+| ArgoCD | GitOps: everything deploys from Git, so the cluster state is reviewable and repeatable | Manual `kubectl apply` |
+| kube-prometheus-stack | Prometheus plus ready-made kube-state-metrics and rule CRDs; the agent needs PromQL and the alert API | Hand-rolled Prometheus |
+| Loki (single binary, filesystem) | Indexes only labels, so it is far lighter than a full-text log store | Elasticsearch (too heavy for 8 GB) |
+| Fluent Bit | Tiny DaemonSet (64Mi limit) that ships container logs with Kubernetes metadata | Fluentd, Promtail-style heavier agents |
+| Jaeger all-in-one (in-memory) | One small pod with OTLP ingest and a query API; traces are short-lived in dev anyway | Tempo or a Cassandra/Elasticsearch-backed Jaeger |
+| Alertmanager on, Grafana off | Alertmanager (100Mi limit) pushes `Smarthr*` alerts to the agent immediately; Grafana costs about 250Mi when live, so it is the one that was switched off (D-56). Its config stays in Git | Grafana always on |
+| ESO + Vault | Secrets come from Vault without committing them; ESO replaced Vault Agent sidecars in dev and saved about 512Mi (D-09) | Vault Agent injection per pod |
+| BM25 for postmortem search | Runs inside the agent process with no extra service or embeddings (D-03, D-05) | Qdrant plus an embedding model |
+| JSONL trace and Prometheus metrics for agent runs | No extra backing services (D-04) | Langfuse, which needs more than 1 GB of backing services |
+| Free LLMs only (Ollama or OpenRouter `:free`) behind `llm.py` | No paid API; one value (`llm.provider`) switches provider. The in-cluster default is `none`, so no model loads next to kind (D-36) | An in-cluster Ollama, paid APIs |
+| Token-overlap faithfulness check | Deterministic in CI and needs no second model call (D-27) | LLM-as-judge scoring |
+
+### Working rules that follow from the limit
+
+- A 4B Ollama model needs about 3 GB on the host, so benchmark it only with the kind
+  cluster stopped (D-22). The agent stops if `MemAvailable` falls below 700 MB.
+- Grafana can stay off; use the Prometheus and Jaeger UIs and query Loki directly (see
+  Observability below). Turn it on only when memory allows.
+- Chaos tests on a single node can starve other pods, so they follow the pause and
+  recovery steps in `docs/agent-integration.md`.
+- Do not add Qdrant, Langfuse, Elasticsearch, Argo Rollouts or embeddings without a memory
+  check first.
+
+---
+
 ## Observability (dev)
 
 The dev environment includes a full observability stack for the AI incident agent. All components are deployed via ArgoCD with sync waves; nothing requires manual `kubectl apply`.
